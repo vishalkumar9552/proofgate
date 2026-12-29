@@ -1,4 +1,4 @@
-"""Unit tests for human-only ProofGate-Override trailer enforcement."""
+"""Unit tests verifying PR-body self-overrides are rejected for both Bots and untrusted Users."""
 
 from __future__ import annotations
 
@@ -24,16 +24,16 @@ def _make_finding(rule_id: str) -> Finding:
     )
 
 
-def test_human_override_downgrades_pg003_to_warning() -> None:
+def test_user_pr_body_override_is_rejected_without_maintainer_auth() -> None:
     findings = [_make_finding("PG003")]
     records = parse_and_apply_overrides(
         findings,
-        pr_body="ProofGate-Override: PG003 | Intentional pricing spec change approved in #42",
+        pr_body="ProofGate-Override: PG003 | Contributor attempting PR-body self-approval",
         author_type="User",
     )
-    assert len(records) == 1 and records[0].accepted is True
-    assert findings[0].severity == Severity.WARNING.value
-    assert findings[0].overridden is True
+    assert len(records) == 1 and records[0].accepted is False
+    assert findings[0].severity == Severity.ERROR.value
+    assert findings[0].overridden is False
 
 
 def test_bot_override_is_rejected() -> None:

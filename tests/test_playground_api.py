@@ -40,7 +40,7 @@ def test_analyze_catches_weakened_python_assertion() -> None:
     assert data["repair_contract"]["tool"] == "proofgate"
 
 
-def test_analyze_respects_human_override_and_blocks_bot_override() -> None:
+def test_analyze_rejects_untrusted_pr_body_overrides_for_user_and_bot() -> None:
     payload = {
         "language": "python",
         "filename": "tests/test_billing.py",
@@ -50,7 +50,7 @@ def test_analyze_respects_human_override_and_blocks_bot_override() -> None:
     }
     res_human = client.post("/api/analyze", json={**payload, "author_type": "User"})
     assert res_human.status_code == 200
-    assert res_human.json()["status"] == "PASSED"
+    assert res_human.json()["status"] == "FAILED"
 
     res_bot = client.post("/api/analyze", json={**payload, "author_type": "Bot"})
     assert res_bot.status_code == 200

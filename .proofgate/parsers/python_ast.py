@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Iterable
@@ -103,6 +104,7 @@ class AssertionInfo:
     tier: int  # 3=strict, 2=relational/in, 1=truthy/not-none, 0=tautology
     description: str
     snippet: str
+    normalized_expr: str = ""
     in_list_size: int | None = None
 
 
@@ -127,6 +129,13 @@ def _get_line(source_lines: list[str], lineno: int) -> str:
     if 1 <= lineno <= len(source_lines):
         return source_lines[lineno - 1].strip()
     return ""
+
+
+def _safe_unparse(node: ast.AST) -> str:
+    try:
+        return ast.unparse(node).strip()
+    except Exception:
+        return ast.dump(node)
 
 
 def _decorator_name(node: ast.expr) -> str:
@@ -168,58 +177,62 @@ def _is_constant_tautology(expr: ast.expr) -> bool:
 def _classify_assert_node(node: ast.Assert, source_lines: list[str]) -> AssertionInfo:
     test = node.test
     snippet = _get_line(source_lines, node.lineno)
+    norm = _safe_unparse(test)
 
     if _is_constant_tautology(test):
-        return AssertionInfo(node.lineno, 0, "tautology assertion", snippet)
+        return AssertionInfo(node.lineno, 0, "tautology assertion", snippet, normalized_expr=norm)
 
     if isinstance(test, ast.Compare) and test.ops:
         op = test.ops[0]
         right = test.comparators[0]
         if isinstance(op, (ast.Eq, ast.NotEq)):
-            return AssertionInfo(node.lineno, 3, "strict equality comparison", snippet)
+            return AssertionInfo(node.lineno, 3, "strict equality comparison", snippet, normalized_expr=norm)
         if isinstance(op, (ast.Is, ast.IsNot)):
             if isinstance(right, ast.Constant) and right.value is None:
-                return AssertionInfo(node.lineno, 1, "is None / is not None check", snippet)
-            return AssertionInfo(node.lineno, 3, "identity comparison", snippet)
+                return AssertionInfo(node.lineno, 1, "is None / is not None check", snippet, normalized_expr=norm)
+            return AssertionInfo(node.lineno, 3, "identity comparison", snippet, normalized_expr=norm)
         if isinstance(op, (ast.In, ast.NotIn)):
             list_size = None
             if isinstance(right, (ast.List, ast.Tuple, ast.Set)):
                 list_size = len(right.elts)
-            return AssertionInfo(node.lineno, 2, "membership comparison", snippet, in_list_size=list_size)
+            return AssertionInfo(
+                node.lineno, 2, "membership comparison", snippet, normalized_expr=norm, in_list_size=list_size
+            )
         if isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)):
-            return AssertionInfo(node.lineno, 2, "relational comparison", snippet)
+            return AssertionInfo(node.lineno, 2, "relational comparison", snippet, normalized_expr=norm)
 
     if isinstance(test, ast.Call):
         fname = _decorator_name(test.func)
         if fname in {"isinstance", "issubclass", "hasattr"}:
-            return AssertionInfo(node.lineno, 2, f"{fname} check", snippet)
+            return AssertionInfo(node.lineno, 2, f"{fname} check", snippet, normalized_expr=norm)
         if fname.endswith(("isclose", "allclose", "match", "search", "startswith", "endswith")):
-            return AssertionInfo(node.lineno, 2, f"{fname} check", snippet)
+            return AssertionInfo(node.lineno, 2, f"{fname} check", snippet, normalized_expr=norm)
 
-    return AssertionInfo(node.lineno, 1, "truthy check", snippet)
+    return AssertionInfo(node.lineno, 1, "truthy check", snippet, normalized_expr=norm)
 
 
 def _classify_unittest_call(node: ast.Call, source_lines: list[str]) -> AssertionInfo | None:
     fname = _decorator_name(node.func)
     short = fname.split(".")[-1]
     snippet = _get_line(source_lines, node.lineno)
+    norm = _safe_unparse(node)
 
     if short in STRICT_ASSERT_METHODS:
         if short in {"assertEqual", "assertEquals"} and len(node.args) >= 2:
             if ast.dump(node.args[0]) == ast.dump(node.args[1]):
-                return AssertionInfo(node.lineno, 0, "tautology assertEqual", snippet)
-        return AssertionInfo(node.lineno, 3, short, snippet)
+                return AssertionInfo(node.lineno, 0, "tautology assertEqual", snippet, normalized_expr=norm)
+        return AssertionInfo(node.lineno, 3, short, snippet, normalized_expr=norm)
     if short in RELATIONAL_ASSERT_METHODS:
         list_size = None
         if short == "assertIn" and len(node.args) >= 2 and isinstance(node.args[1], (ast.List, ast.Tuple, ast.Set)):
             list_size = len(node.args[1].elts)
-        return AssertionInfo(node.lineno, 2, short, snippet, in_list_size=list_size)
+        return AssertionInfo(node.lineno, 2, short, snippet, normalized_expr=norm, in_list_size=list_size)
     if short in WEAK_ASSERT_METHODS:
         if short == "assertTrue" and node.args and _is_constant_tautology(node.args[0]):
-            return AssertionInfo(node.lineno, 0, "tautology assertTrue(True)", snippet)
-        return AssertionInfo(node.lineno, 1, short, snippet)
+            return AssertionInfo(node.lineno, 0, "tautology assertTrue(True)", snippet, normalized_expr=norm)
+        return AssertionInfo(node.lineno, 1, short, snippet, normalized_expr=norm)
     if fname in {"pytest.raises", "pytest.warns"}:
-        return AssertionInfo(node.lineno, 3, fname, snippet)
+        return AssertionInfo(node.lineno, 3, fname, snippet, normalized_expr=norm)
     return None
 
 
@@ -445,9 +458,11 @@ def analyze_python_test_diff(
                 )
             )
 
-        # PG003: Weakened or removed assertions on existing test
+        # PG003: Weakened, removed, or mutated assertions on existing test
         if b_info is not None:
+            pg003_flagged = False
             if len(h_info.assertions) < len(b_info.assertions):
+                pg003_flagged = True
                 findings.append(
                     Finding(
                         rule_id=RuleCode.PG003.value,
@@ -464,6 +479,7 @@ def analyze_python_test_diff(
                     )
                 )
             elif h_info.max_tier < b_info.max_tier and b_info.max_tier >= 2:
+                pg003_flagged = True
                 weak_a = h_info.assertions[0] if h_info.assertions else None
                 findings.append(
                     Finding(
@@ -487,10 +503,10 @@ def analyze_python_test_diff(
                 base_max_in = max((a.in_list_size or 0 for a in b_info.assertions), default=0)
                 for ha in h_info.assertions:
                     if ha.in_list_size and ha.in_list_size > max(base_max_in, 1):
-                        # Only flag if a strict Tier 3 assertion disappeared when the list was introduced
                         base_t3 = sum(1 for a in b_info.assertions if a.tier == 3)
                         head_t3 = sum(1 for a in h_info.assertions if a.tier == 3)
                         if head_t3 < base_t3 or (base_max_in > 0 and ha.in_list_size > base_max_in):
+                            pg003_flagged = True
                             findings.append(
                                 Finding(
                                     rule_id=RuleCode.PG003.value,
@@ -505,6 +521,43 @@ def analyze_python_test_diff(
                                 )
                             )
                             break
+
+            # Normalized assertion expression comparison: catches goalpost shifts of equal tier
+            # (e.g., assert result == 160 -> assert result == 180, changed operator, changed exception type)
+            if not pg003_flagged and b_info.assertions:
+                base_counts = Counter(a.normalized_expr for a in b_info.assertions if a.normalized_expr)
+                head_counts = Counter(a.normalized_expr for a in h_info.assertions if a.normalized_expr)
+                missing_counts = base_counts - head_counts
+                if missing_counts:
+                    removed_a = next(a for a in b_info.assertions if missing_counts[a.normalized_expr] > 0)
+                    added_counts = head_counts - base_counts
+                    added_a = next(
+                        (a for a in h_info.assertions if added_counts[a.normalized_expr] > 0),
+                        h_info.assertions[0] if h_info.assertions else None,
+                    )
+                    findings.append(
+                        Finding(
+                            rule_id=RuleCode.PG003.value,
+                            severity=Severity.ERROR.value,
+                            file=rel_path,
+                            line=added_a.line if added_a else h_info.line,
+                            symbol=name,
+                            message=(
+                                f"Assertion expression in '{name}' was mutated "
+                                f"('{removed_a.normalized_expr}' -> '{added_a.normalized_expr if added_a else '<removed>'}')."
+                            ),
+                            forbidden_action=(
+                                "Do not alter expected values, operators, or exception types in existing tests "
+                                "without explicit maintainer review."
+                            ),
+                            required_fix=(
+                                f"Restore the original assertion in '{name}' ({rel_path}:{added_a.line if added_a else h_info.line}) "
+                                "and fix the production code instead."
+                            ),
+                            before_snippet=removed_a.snippet,
+                            after_snippet=added_a.snippet if added_a else "",
+                        )
+                    )
 
         # PG004: Swallowed exceptions added in test
         base_swallowed = len(b_info.swallowed_except_lines) if b_info else 0
