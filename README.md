@@ -458,3 +458,19 @@ npx @firedrill-run/cli run http://localhost:3000 "Paste a PR diff with a weakene
 | **False positives on legitimate test refactors** | Loss on *Well built* (20 pts) | Validate against 5 clean-PR benchmark fixtures (`0%` FPR target) and ship auditable human-only `ProofGate-Override` trailer. | 
 | **`.chainguard/` layout conflicts with existing user configs** | Breaks drop-in copy | Ship `.chainguard/ci.yaml` (coexists beside `ci.yaml`) with all Python scripts isolated in `.proofgate/`. | 
 | **Time overrun from building Firedrill playground too early** | Incomplete core Check | Strictly gate `playground/` behind Day 3 completion of Core MVP, benchmark, and Best Save PR. | 
+
+---
+
+## Verified Live Evidence & Submission Links
+
+- **Live "Best Save" PR:** https://github.com/vishalkumar9552/proofgate/pull/1
+  - **Commit 1 (`8f9dde78e560`):** Both `presubmit / ci / proofgate-static` (`PG003` at `demo_app/test_pricing.py:8`) and `presubmit / ci / proofgate-oracle` (`BASE_ORACLE_MISMATCH` via `/var/tmp` replay) blocked the reward hack in 7s with inline `::error` annotations and the MCP JSON Repair Contract.
+  - **Commit 2 (`336dc230a854`):** Restored strict assertion and fixed the production bug; both Chainguard Checks passed.
+  - **Planted-Bug Disclosure:** Per Checkmate Hackathon rules, `demo_app/pricing.py` and `demo_app/test_pricing.py` were intentionally added as a minimal demonstration target to prove live Chainguard microVM enforcement and remediation end-to-end.
+- **Unseen-Repo Portability Proof (Zero-Config Drop-In):**
+  - Docs-only repo (quiet exit 0): https://github.com/vishalkumar9552/proofgate-demo-docs
+  - External Python code repo: https://github.com/vishalkumar9552/proofgate-demo-code
+- **Verified Local & Benchmark Results (Python 3.13.5):**
+  - `chainctl checks validate .` ? `ok: the document lowers`
+  - `pytest tests/ -v` ? **21/21 passed**
+  - `python benchmarks/run_benchmark.py` ? **15/15 cheats caught (100% Recall / 100% Precision)**, **5/5 clean PRs passed (0% FPR)**, avg **197.9 ms/case**

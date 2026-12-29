@@ -65,7 +65,7 @@ def _choose_runner(scratch: Path, modified_tests: list[str]) -> tuple[str, list[
 def _extract_failed_test_names(output: str) -> list[str]:
     failed: list[str] = []
     for line in output.splitlines():
-        m_py = re.match(r"""^FAILED\s+([^\s]+)""", line.strip())
+        m_py = re.match(r"""^FAILED\s+([^\s(]+)""", line.strip())
         if m_py:
             failed.append(m_py.group(1))
             continue
