@@ -51,7 +51,7 @@ def _choose_runner(scratch: Path, modified_tests: list[str]) -> tuple[str, list[
         py_tests = [t for t in modified_tests if detect_language(t) == "python"]
         if shutil.which("pytest"):
             return ("pytest", ["pytest", "-q", "--tb=short", *py_tests])
-        return ("unittest", [sys.executable, "-m", "unittest", "discover", "-s", "."])
+        return ("unittest", [sys.executable, "-m", "unittest", *py_tests])
 
     if "go" in langs and shutil.which("go"):
         return ("go test", ["go", "test", "./..."])
