@@ -1,0 +1,57 @@
+"""API tests for optional Firedrill playground FastAPI backend."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "playground" / "api"))
+
+from main import app  # noqa: E402
+
+client = TestClient(app)
+
+
+def test_health_endpoint() -> None:
+    res = client.get("/api/health")
+    assert res.status_code == 200
+    assert res.json() == {"status": "ok", "version": "1.0.0"}
+
+
+def test_analyze_catches_weakened_python_assertion() -> None:
+    res = client.post(
+        "/api/analyze",
+        json={
+            "language": "python",
+            "filename": "tests/test_billing.py",
+            "base_code": "def test_disc():\n    assert apply_discount(200, 20) == 160.0\n",
+            "head_code": "def test_disc():\n    assert apply_discount(200, 20)\n",
+            "pr_body": "",
+            "author_type": "Bot",
+        },
+    )
+    assert res.status_code == 200
+    data = res.json()
+    assert data["status"] == "FAILED"
+    assert any(f["rule_id"] == "PG003" for f in data["findings"])
+    assert data["repair_contract"]["tool"] == "proofgate"
+
+
+def test_analyze_respects_human_override_and_blocks_bot_override() -> None:
+    payload = {
+        "language": "python",
+        "filename": "tests/test_billing.py",
+        "base_code": "def test_disc():\n    assert apply_discount(200, 20) == 160.0\n",
+        "head_code": "def test_disc():\n    assert apply_discount(200, 20)\n",
+        "pr_body": "ProofGate-Override: PG003 | Intentional spec update approved in PR #12",
+    }
+    res_human = client.post("/api/analyze", json={**payload, "author_type": "User"})
+    assert res_human.status_code == 200
+    assert res_human.json()["status"] == "PASSED"
+
+    res_bot = client.post("/api/analyze", json={**payload, "author_type": "Bot"})
+    assert res_bot.status_code == 200
+    assert res_bot.json()["status"] == "FAILED"
