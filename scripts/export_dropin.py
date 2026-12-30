@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Export ProofGate as a true single-folder `.chainguard/` drop-in bundle with auto-detected Wolfi packages.
+
+Usage:
+    # Mode 1: Copy single-folder bundle to an explicit .chainguard path
+    python3 scripts/export_dropin.py --out /path/to/target-repo/.chainguard
+
+    # Mode 2: Zero-config repo init (auto-detects pyproject.toml / requirements.txt / package.json / go.mod)
+    python3 scripts/export_dropin.py --init /path/to/target-repo --owner @your-github-handle
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+from pathlib import Path
+
+try:
+    import tomllib
+except ImportError:  # pragma: no cover
+    tomllib = None  # type: ignore[assignment]
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+PYPI_TO_WOLFI: dict[str, str] = {
+    "pytest": "py3-pytest",
+    "flask": "py3-flask",
+    "click": "py3-click",
+    "requests": "py3-requests",
+    "pydantic": "py3-pydantic",
+    "fastapi": "py3-fastapi",
+    "httpx": "py3-httpx",
+    "pyyaml": "py3-yaml",
+    "yaml": "py3-yaml",
+    "numpy": "py3-numpy",
+    "sqlalchemy": "py3-sqlalchemy",
+    "django": "py3-django",
+    "jinja2": "py3-jinja2",
+    "werkzeug": "py3-werkzeug",
+    "starlette": "py3-starlette",
+    "attrs": "py3-attrs",
+    "rich": "py3-rich",
+    "typer": "py3-typer",
+    "cryptography": "py3-cryptography",
+    "aiohttp": "py3-aiohttp",
+    "pillow": "py3-pillow",
+}
+
+
+def _normalize_dep_name(spec: str) -> str:
+    cleaned = spec.strip().split(";")[0].strip()
+    m = re.match(r"^([A-Za-z0-9_.-]+)", cleaned)
+    return m.group(1).lower().replace("_", "-") if m else ""
+
+
+def _parse_python_dep_names(repo_root: Path) -> set[str]:
+    names: set[str] = set()
+
+    for req_name in ("requirements.txt", "requirements-dev.txt", "requirements-test.txt"):
+        req_file = repo_root / req_name
+        if req_file.is_file():
+            for raw in req_file.read_text(encoding="utf-8", errors="replace").splitlines():
+                line = raw.split("#", 1)[0].strip()
+                if not line or line.startswith("-"):
+                    continue
+                dep = _normalize_dep_name(line)
+                if dep:
+                    names.add(dep)
+
+    pyproject = repo_root / "pyproject.toml"
+    if pyproject.is_file():
+        raw_toml = pyproject.read_text(encoding="utf-8", errors="replace")
+        if tomllib is not None:
+            try:
+                data = tomllib.loads(raw_toml)
+                proj = data.get("project", {}) if isinstance(data, dict) else {}
+                for dep in proj.get("dependencies", []) or []:
+                    if isinstance(dep, str):
+                        n = _normalize_dep_name(dep)
+                        if n:
+                            names.add(n)
+                opt = proj.get("optional-dependencies", {}) or {}
+                if isinstance(opt, dict):
+                    for grp_deps in opt.values():
+                        for dep in grp_deps or []:
+                            if isinstance(dep, str):
+                                n = _normalize_dep_name(dep)
+                                if n:
+                                    names.add(n)
+                tool = data.get("tool", {}) if isinstance(data, dict) else {}
+                if isinstance(tool, dict) and "pytest" in tool:
+                    names.add("pytest")
+            except Exception:
+                pass
+        else:
+            for dep_key in PYPI_TO_WOLFI:
+                if re.search(rf"\b{re.escape(dep_key)}\b", raw_toml, re.IGNORECASE):
+                    names.add(dep_key)
+
+    return names
+
+
+def detect_wolfi_packages(target_repo: Path) -> list[str]:
+    """Detect minimal Wolfi environment.packages for a target repository."""
+    packages: list[str] = ["git", "python-3.13"]
+
+    def _add(pkg: str) -> None:
+        if pkg not in packages:
+            packages.append(pkg)
+
+    py_deps = _parse_python_dep_names(target_repo)
+    for dep in sorted(py_deps):
+        wolfi = PYPI_TO_WOLFI.get(dep)
+        if wolfi:
+            _add(wolfi)
+
+    pkg_json = target_repo / "package.json"
+    if pkg_json.is_file():
+        try:
+            json.loads(pkg_json.read_text(encoding="utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            pass
+        _add("nodejs")
+        _add("npm")
+
+    if (target_repo / "go.mod").is_file():
+        _add("go")
+
+    return packages
+
+
+def _render_ci_yaml_with_packages(base_ci_yaml: str, packages: list[str]) -> str:
+    pkg_lines = "\n".join(f"    - {pkg}" for pkg in packages)
+    replacement = f"environment:\n  packages:\n{pkg_lines}\n"
+    updated, count = re.subn(
+        r"environment:\n  packages:\n(?:    - [^\n]+\n)+",
+        replacement,
+        base_ci_yaml,
+        count=1,
+    )
+    return updated if count else base_ci_yaml
+
+
+def export_single_folder_dropin(
+    target_chainguard_dir: Path,
+    packages: list[str] | None = None,
+) -> Path:
+    src_ci = REPO_ROOT / ".chainguard" / "ci.yaml"
+    src_engine = REPO_ROOT / ".proofgate"
+    if not src_ci.is_file() or not src_engine.is_dir():
+        raise FileNotFoundError("Expected .chainguard/ci.yaml and .proofgate/ in repository root.")
+
+    target_chainguard_dir.mkdir(parents=True, exist_ok=True)
+    ci_text = src_ci.read_text(encoding="utf-8")
+    if packages:
+        ci_text = _render_ci_yaml_with_packages(ci_text, packages)
+    (target_chainguard_dir / "ci.yaml").write_text(ci_text, encoding="utf-8")
+
+    dest_engine = target_chainguard_dir / "proofgate"
+    if dest_engine.exists():
+        shutil.rmtree(dest_engine)
+    shutil.copytree(
+        src_engine,
+        dest_engine,
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache"),
+    )
+    return target_chainguard_dir
+
+
+def _ensure_codeowners(target_repo: Path, owner: str) -> Path:
+    handle = owner.strip()
+    if not handle.startswith("@"):
+        handle = f"@{handle}"
+    co_path = target_repo / ".github" / "CODEOWNERS"
+    co_path.parent.mkdir(parents=True, exist_ok=True)
+
+    required_lines = [
+        f"/.chainguard/ {handle}",
+        f"/.proofgate/ {handle}",
+        f"/.proofgate-approvals.json {handle}",
+        f"/.proofgate.yaml {handle}",
+        f"/.github/workflows/ {handle}",
+    ]
+    existing = co_path.read_text(encoding="utf-8", errors="replace") if co_path.is_file() else ""
+    existing_lines = existing.splitlines()
+    to_add = [ln for ln in required_lines if ln not in existing_lines]
+    if to_add:
+        prefix = (existing.rstrip("\n") + "\n\n") if existing.strip() else ""
+        block = "# ProofGate protected engine & approval paths\n" + "\n".join(to_add) + "\n"
+        co_path.write_text(prefix + block, encoding="utf-8")
+    return co_path
+
+
+def init_repo_dropin(target_repo: Path, owner: str | None = None) -> dict[str, object]:
+    """Initialize a target repository with single-folder `.chainguard/` + detected Wolfi packages."""
+    packages = detect_wolfi_packages(target_repo)
+    cg_dir = export_single_folder_dropin(target_repo / ".chainguard", packages=packages)
+    codeowners_path = _ensure_codeowners(target_repo, owner) if owner else None
+    return {
+        "chainguard_dir": str(cg_dir),
+        "packages": packages,
+        "codeowners": str(codeowners_path) if codeowners_path else "",
+    }
+
+
+
+
+_PLACEHOLDER_OWNERS = ("@your-org", "@your-handle", "@example", "@maintainer", "todo")
+
+
+def check_install_health(target_repo: Path) -> dict[str, object]:
+    """Audit repository installation & trust-boundary protections (ProofGate Doctor)."""
+    checks_passed: list[str] = []
+    warnings: list[str] = []
+
+    ci_yaml = target_repo / ".chainguard" / "ci.yaml"
+    if ci_yaml.is_file():
+        ci_text = ci_yaml.read_text(encoding="utf-8", errors="replace")
+        if "git" in ci_text and "archive" in ci_text and "-I" in ci_text:
+            checks_passed.append(".chainguard/ci.yaml uses trusted git-archive + python3 -I bootstrap.")
+        else:
+            warnings.append("INSECURE CONFIG: .chainguard/ci.yaml does not appear to bootstrap via git archive + python3 -I.")
+    else:
+        warnings.append("INSECURE CONFIG: Missing .chainguard/ci.yaml workflow.")
+
+    has_engine = (
+        (target_repo / ".chainguard" / "proofgate" / "proofgate.py").is_file()
+        or (target_repo / ".proofgate" / "proofgate.py").is_file()
+    )
+    if has_engine:
+        checks_passed.append("ProofGate engine entrypoint found.")
+    else:
+        warnings.append("INSECURE CONFIG: Missing proofgate.py engine in .chainguard/proofgate/ or .proofgate/.")
+
+    co_path = target_repo / ".github" / "CODEOWNERS"
+    if not co_path.is_file():
+        warnings.append("INSECURE CONFIG: Missing .github/CODEOWNERS — PRs could modify .chainguard/ or .proofgate/ without maintainer review.")
+    else:
+        co_text = co_path.read_text(encoding="utf-8", errors="replace")
+        co_lower = co_text.lower()
+        if any(ph in co_lower for ph in _PLACEHOLDER_OWNERS):
+            warnings.append("INSECURE CONFIG: .github/CODEOWNERS still contains placeholder owner handles.")
+        else:
+            checks_passed.append(".github/CODEOWNERS contains non-placeholder maintainer handle(s).")
+        for required_path in (".chainguard/", ".proofgate-approvals.json", ".proofgate.yaml"):
+            if required_path in co_text:
+                checks_passed.append(f"CODEOWNERS protects {required_path}")
+            else:
+                warnings.append(f"INSECURE CONFIG: .github/CODEOWNERS does not cover {required_path}")
+
+    return {
+        "healthy": len(warnings) == 0,
+        "passed": checks_passed,
+        "warnings": warnings,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Export single-folder .chainguard/ drop-in for ProofGate.")
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--out", help="Destination path for the exported .chainguard directory.")
+    group.add_argument("--init", help="Target repository root to initialize with auto-detected Wolfi packages.")
+    group.add_argument("--doctor", help="Audit a repository for missing ProofGate trust-boundary protections.")
+    parser.add_argument("--owner", default=None, help="Optional GitHub @handle to add to .github/CODEOWNERS (used with --init).")
+    args = parser.parse_args(argv)
+
+    if args.doctor:
+        report = check_install_health(Path(args.doctor).resolve())
+        for ok_msg in report["passed"]:  # type: ignore[index]
+            print(f"[OK] {ok_msg}")
+        for warn_msg in report["warnings"]:  # type: ignore[index]
+            print(f"[WARN] {warn_msg}")
+        if report["healthy"]:
+            print("ProofGate Doctor: HEALTHY (all local trust-boundary controls present; ensure GitHub Branch Ruleset requires proofgate-static & proofgate-oracle).")
+            return 0
+        print("ProofGate Doctor: INSECURE CONFIGURATION DETECTED (fix warnings above before relying on ProofGate as a security gate).")
+        return 1
+
+    if args.init:
+        res = init_repo_dropin(Path(args.init).resolve(), owner=args.owner)
+        print(f"Initialized ProofGate drop-in in: {res['chainguard_dir']}")
+        print(f"Detected Wolfi packages: {', '.join(res['packages'])}")
+        if res["codeowners"]:
+            print(f"Updated CODEOWNERS: {res['codeowners']}")
+        return 0
+
+    out = export_single_folder_dropin(Path(args.out).resolve())
+    print(f"Exported single-folder ProofGate drop-in to: {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

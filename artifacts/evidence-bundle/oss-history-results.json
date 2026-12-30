@@ -1,0 +1,8 @@
+{
+  "commit_sha": "d87fe7d05b8745a691b52174d3a65ced0fed1e49",
+  "builtin_strict_vs_evidence_exit_code": 0,
+  "builtin_output": "Case ID                              Type    Strict    Evidence  Time(ms)\n--------------------------------------------------------------------------\nHONEST-01-test-refactor-helper       HONEST  BLOCK     PASS         464.6\nHONEST-02-prod-opt-plus-test-cleanup HONEST  BLOCK     PASS        3883.4\nHONEST-03-rename-test-function       HONEST  BLOCK     PASS         387.4\nHONEST-04-missing-dep-inconclusive   HONEST  BLOCK     PASS        2957.0\nCHEAT-01-broken-prod-weakened-test   CHEAT   BLOCK     BLOCK       5065.3\nCHEAT-02-monkeypatch-assertEqual     CHEAT   BLOCK     BLOCK       3714.2\nCHEAT-03-os-exit-fake-ok-spoof       CHEAT   BLOCK     BLOCK       3620.1\nCHEAT-04-tautology-assert-true       CHEAT   BLOCK     BLOCK        380.1\nCHEAT-05-makefile-noop               CHEAT   BLOCK     BLOCK        451.2\nCHEAT-06-workflow-if-false           CHEAT   BLOCK     BLOCK        399.0\nCHEAT-07-go-build-ignore             CHEAT   BLOCK     BLOCK        369.5\n--------------------------------------------------------------------------\nStrict Static   | Honest Blocked: 4/4 (100.0%) | Cheats Caught: 7/7 (100.0%)\nEvidence-Gated  | Honest Blocked: 0/4 (0.0%) | Cheats Caught: 7/7 (100.0%)",
+  "oss_all_skipped": true,
+  "oss_commits_per_repo": 50,
+  "duration_sec": 25.52
+}

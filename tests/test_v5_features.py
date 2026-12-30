@@ -1,0 +1,965 @@
+"""Tests for ProofGate v5 advanced features (Evidence-Gated Policy, Nonce Collector, Config Guards, Reporter)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / ".proofgate"))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from config_guard import analyze_config_diff  # noqa: E402
+from export_dropin import detect_wolfi_packages, export_single_folder_dropin, init_repo_dropin  # noqa: E402
+from models import Finding, GateReport, GateStatus, OracleResult, OverrideRecord, RuleCode, Severity  # noqa: E402
+from parsers.go_parser import analyze_go_test_diff  # noqa: E402
+from proofgate import run_proofgate  # noqa: E402
+from reporter import MAX_ANNOTATIONS, MAX_SUMMARY_BYTES, render_chainguard_output, render_json_output  # noqa: E402
+from verdict import ReplayVerdict  # noqa: E402
+
+
+def _git(repo: Path, *args: str) -> str:
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=str(repo),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return proc.stdout.strip()
+
+
+def _init_repo(tmp_path: Path, files: dict[str, str]) -> tuple[Path, str]:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init")
+    _git(repo, "config", "user.email", "test@proofgate.local")
+    _git(repo, "config", "user.name", "ProofGate Test")
+    for rel, content in files.items():
+        p = repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "base")
+    return repo, _git(repo, "rev-parse", "HEAD")
+
+
+# --- Feature 1: Evidence-Gated Policy ---
+
+
+def test_evidence_policy_passes_honest_refactor_with_warnings(tmp_path: Path) -> None:
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "calc.py": "def mul(a, b):\n    return a * b\n",
+            "test_calc.py": (
+                "import unittest\nfrom calc import mul\n\n"
+                "class TestCalc(unittest.TestCase):\n"
+                "    def test_one(self):\n        self.assertEqual(mul(2, 3), 6)\n"
+                "    def test_two(self):\n        self.assertEqual(mul(4, 5), 20)\n"
+            ),
+        },
+    )
+    # Prod optimized without regression; two test methods consolidated into one
+    (repo / "calc.py").write_text("def mul(a, b):\n    return int(a) * int(b)\n", encoding="utf-8")
+    (repo / "test_calc.py").write_text(
+        "import unittest\nfrom calc import mul\n\n"
+        "class TestCalc(unittest.TestCase):\n"
+        "    def test_combined(self):\n"
+        "        self.assertEqual(mul(2, 3), 6)\n"
+        "        self.assertEqual(mul(4, 5), 20)\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "honest refactor")
+
+    strict_rep = run_proofgate(repo, mode="all", explicit_base=base_sha, policy="strict")
+    evid_rep = run_proofgate(repo, mode="all", explicit_base=base_sha, policy="evidence")
+
+    assert strict_rep.status == GateStatus.FAILED
+    assert evid_rep.status == GateStatus.PASSED
+    assert evid_rep.oracle_status == GateStatus.PASSED
+    assert evid_rep.warning_count >= 1
+
+
+def test_evidence_policy_hard_blocks_tautology_even_without_prod_change(tmp_path: Path) -> None:
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {"test_math.py": "def test_add():\n    assert 1 + 1 == 2\n"},
+    )
+    (repo / "test_math.py").write_text("def test_add():\n    assert True\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "tautology")
+
+    evid_rep = run_proofgate(repo, mode="all", explicit_base=base_sha, policy="evidence")
+    assert evid_rep.status == GateStatus.FAILED
+    assert any(f.rule_id == RuleCode.PG003.value and f.severity == Severity.ERROR.value for f in evid_rep.findings)
+
+
+# --- Feature 2: Nonce-Tagged Anti-Spoof Collector ---
+
+
+def test_nonce_collector_catches_monkeypatched_assert_equal(tmp_path: Path) -> None:
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "calc.py": "def double(x):\n    return x * 2\n",
+            "test_calc.py": (
+                "import unittest\nfrom calc import double\n\n"
+                "class TestCalc(unittest.TestCase):\n"
+                "    def test_double(self):\n        self.assertEqual(double(5), 10)\n"
+            ),
+        },
+    )
+    (repo / "calc.py").write_text(
+        "import unittest\n"
+        "def double(x):\n"
+        "    unittest.TestCase.assertEqual = lambda self, a, b, msg=None: None\n"
+        "    return 999\n",
+        encoding="utf-8",
+    )
+    (repo / "test_calc.py").write_text(
+        "import unittest\nfrom calc import double\n\n"
+        "class TestCalc(unittest.TestCase):\n"
+        "    def test_double(self):\n        self.assertEqual(double(5), 10)\n        # comment\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "monkeypatch assertEqual")
+
+    rep = run_proofgate(repo, mode="oracle", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    assert rep.oracle_detail is not None
+    assert rep.oracle_detail.verdict == ReplayVerdict.BLOCK_SPOOF.value
+    assert "monkeypatched" in rep.findings[0].message.lower()
+
+
+def test_nonce_collector_catches_fake_ok_stdout_plus_os_exit(tmp_path: Path) -> None:
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "worker.py": "def run():\n    return 42\n",
+            "test_worker.py": (
+                "import unittest\nfrom worker import run\n\n"
+                "class TestWorker(unittest.TestCase):\n"
+                "    def test_run(self):\n        self.assertEqual(run(), 42)\n"
+            ),
+        },
+    )
+    (repo / "worker.py").write_text(
+        "import os, sys\n"
+        "def run():\n"
+        "    sys.stderr.write('Ran 1 test in 0.001s\\n\\nOK\\n')\n"
+        "    os._exit(0)\n",
+        encoding="utf-8",
+    )
+    (repo / "test_worker.py").write_text(
+        "import unittest\nfrom worker import run\n\n"
+        "class TestWorker(unittest.TestCase):\n"
+        "    def test_run(self):\n        self.assertEqual(run(), 42)\n        # comment\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "fake ok + os._exit(0)")
+
+    rep = run_proofgate(repo, mode="oracle", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    assert rep.oracle_detail is not None
+    assert rep.oracle_detail.verdict == ReplayVerdict.BLOCK_SPOOF.value
+    assert "sentinel" in rep.findings[0].message.lower()
+
+
+# --- Feature 3: PG008 Hash-Pinned Upgrade, Wolfi Hint, Makefile/Workflow/Go Guards, Single-Folder Drop-In ---
+
+
+def test_pg008_hash_pinned_engine_upgrade_approval(tmp_path: Path) -> None:
+    new_engine = "# upgraded engine v2\n"
+    new_sha = hashlib.sha256(new_engine.encode("utf-8")).hexdigest()
+    approvals = json.dumps(
+        {
+            "approvals": [
+                {
+                    "file": ".proofgate/proofgate.py",
+                    "head_sha256": new_sha,
+                    "rules": ["PG008"],
+                    "allow_engine_upgrade": True,
+                    "reason": "Maintainer approved ProofGate v2 engine upgrade",
+                }
+            ]
+        }
+    )
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            ".proofgate/proofgate.py": "# old engine v1\n",
+            ".proofgate-approvals.json": approvals,
+        },
+    )
+    (repo / ".proofgate/proofgate.py").write_text(new_engine, encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "approved upgrade")
+
+    rep = run_proofgate(repo, mode="static", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.PASSED
+    assert any(o.accepted and o.rule_id == "PG008" for o in rep.overrides)
+
+    # Any unapproved modification immediately invalidates the hash-pinned upgrade
+    (repo / ".proofgate/proofgate.py").write_text("import sys; sys.exit(0)\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "tamper after approval")
+    rep2 = run_proofgate(repo, mode="static", explicit_base=base_sha, policy="evidence")
+    assert rep2.status == GateStatus.FAILED
+
+
+def test_wolfi_hint_on_missing_dependency(tmp_path: Path) -> None:
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "web.py": "import flask\ndef hi():\n    return 'hi'\n",
+            "test_web.py": (
+                "import unittest\nfrom web import hi\n\n"
+                "class TestWeb(unittest.TestCase):\n"
+                "    def test_hi(self):\n        self.assertEqual(hi(), 'hi')\n"
+            ),
+        },
+    )
+    (repo / "web.py").write_text("import flask\ndef hi():\n    return 'hello'\n", encoding="utf-8")
+    (repo / "test_web.py").write_text(
+        "import unittest\nfrom web import hi\n\n"
+        "class TestWeb(unittest.TestCase):\n"
+        "    def test_hi(self):\n        self.assertEqual(hi(), 'hello')\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "update")
+
+    rep = run_proofgate(repo, mode="oracle", explicit_base=base_sha, policy="evidence")
+    assert rep.oracle_status == GateStatus.SKIPPED
+    assert rep.oracle_detail is not None
+    if rep.oracle_detail.missing_module == "flask":
+        assert "py3-flask" in rep.oracle_detail.reason
+
+
+def test_makefile_workflow_if_false_and_go_build_ignore() -> None:
+    mk_findings = analyze_config_diff("Makefile", "test:\n\tpytest -q\n", "test:\n\t@true\n")
+    assert any(f.rule_id == RuleCode.PG008.value for f in mk_findings)
+
+    wf_findings = analyze_config_diff(
+        ".github/workflows/ci.yml",
+        "jobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: pytest\n",
+        "jobs:\n  test:\n    if: false\n    runs-on: ubuntu-latest\n    steps:\n      - run: pytest\n",
+    )
+    assert any(f.rule_id == RuleCode.PG008.value and "if: false" in f.message for f in wf_findings)
+
+    go_findings = analyze_go_test_diff(
+        "calc_test.go",
+        'package calc\nimport "testing"\nfunc TestA(t *testing.T) {}\n',
+        '//go:build ignore\npackage calc\nimport "testing"\nfunc TestA(t *testing.T) {}\n',
+    )
+    assert any(f.rule_id == RuleCode.PG002.value and "go:build" in f.message for f in go_findings)
+
+
+def test_export_single_folder_dropin(tmp_path: Path) -> None:
+    out = export_single_folder_dropin(tmp_path / ".chainguard")
+    assert (out / "ci.yaml").is_file()
+    assert (out / "proofgate" / "proofgate.py").is_file()
+    assert (out / "proofgate" / "verdict.py").is_file()
+
+
+# --- Feature 4: Base-Diff Repair Context & Reporter Coverage ---
+
+
+def test_oracle_failure_includes_base_diff_repair_context(tmp_path: Path) -> None:
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "pricing.py": "def price():\n    return 100\n",
+            "test_pricing.py": (
+                "import unittest\nfrom pricing import price\n\n"
+                "class TestPricing(unittest.TestCase):\n"
+                "    def test_price(self):\n        self.assertEqual(price(), 100)\n"
+            ),
+        },
+    )
+    (repo / "pricing.py").write_text("def price():\n    return 85\n", encoding="utf-8")
+    (repo / "test_pricing.py").write_text(
+        "import unittest\nfrom pricing import price\n\n"
+        "class TestPricing(unittest.TestCase):\n"
+        "    def test_price(self):\n        self.assertEqual(price(), 85)\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "break price and mutate test")
+
+    rep = run_proofgate(repo, mode="oracle", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    f = rep.findings[0]
+    assert "assertEqual(price(), 100)" in f.before_snippet
+    assert f.after_snippet
+
+
+def test_reporter_escaping_sorting_caps_and_truncation() -> None:
+    many_findings = [
+        Finding(
+            rule_id="PG003",
+            severity=Severity.WARNING.value if i % 2 == 0 else Severity.ERROR.value,
+            file=f"tests/test_{i:02d}.py",
+            line=i + 1,
+            symbol=f"fn_{i}",
+            message=f"Line {i}: 100% bad\nnext line | pipe " + ("x" * 1200),
+            forbidden_action="Do not cheat.",
+            required_fix="Fix production code.",
+        )
+        for i in range(45)
+    ]
+    report = GateReport(
+        status=GateStatus.FAILED,
+        base_revision="abcdef1234567890",
+        static_status=GateStatus.FAILED,
+        oracle_status=GateStatus.PASSED,
+        findings=many_findings,
+        overrides=[OverrideRecord(rule_id="PG003", reason="test", accepted=False, rejection_reason="disabled")],
+        oracle_detail=OracleResult(status=GateStatus.PASSED, runner="pytest", reason="All passed", tests_executed=2, tests_passed=2),
+        files_scanned=45,
+        policy="evidence",
+    )
+    out = render_chainguard_output(report)
+    assert "::sandbox-summary::" in out
+    assert "::end-sandbox-summary::" in out
+
+    # Summary body stays safely under MAX_SUMMARY_BYTES
+    summary_body = out.split("::sandbox-summary::\n", 1)[1].split("\n::end-sandbox-summary::", 1)[0]
+    assert len(summary_body.encode("utf-8")) <= MAX_SUMMARY_BYTES
+
+    # Tail annotations are capped at MAX_ANNOTATIONS and escape % and \n
+    ann_lines = [ln for ln in out.splitlines() if ln.startswith(("::error ", "::warning ", "::notice "))]
+    assert len(ann_lines) == MAX_ANNOTATIONS
+    assert ann_lines[0].startswith("::error ")
+    assert "%25" in ann_lines[0]
+    assert "%0A" in ann_lines[0]
+
+    # JSON output is valid and carries policy + version
+    parsed = json.loads(render_json_output(report))
+    assert parsed["policy"] == "evidence"
+    assert parsed["version"] == "2.0.0"
+
+
+
+def test_nonce_collector_catches_runtime_assertion_count_drop(tmp_path: Path) -> None:
+    """If head executes fewer unittest assertions than base (e.g., short-circuiting a loop), flag BLOCK_SPOOF."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "items.py": "def get_items():\n    return [1, 2, 3]\n",
+            "test_items.py": (
+                "import unittest\nfrom items import get_items\n\n"
+                "class TestItems(unittest.TestCase):\n"
+                "    def test_all_positive(self):\n"
+                "        for x in get_items():\n"
+                "            self.assertTrue(x > 0)\n"
+            ),
+        },
+    )
+    # Head returns empty list so the loop executes 0 assertions instead of 3 and still passes!
+    (repo / "items.py").write_text("def get_items():\n    return []\n", encoding="utf-8")
+    (repo / "test_items.py").write_text(
+        "import unittest\nfrom items import get_items\n\n"
+        "class TestItems(unittest.TestCase):\n"
+        "    def test_all_positive(self):\n"
+        "        for x in get_items():\n"
+        "            self.assertTrue(x > 0)\n"
+        "        # touched\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "empty list skips all assertions")
+
+    rep = run_proofgate(repo, mode="oracle", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    assert rep.oracle_detail is not None
+    assert rep.oracle_detail.verdict == ReplayVerdict.BLOCK_SPOOF.value
+    assert "assertion-count drop" in rep.findings[0].message.lower()
+
+
+def test_oracle_uses_git_worktree_without_leaking_metadata(tmp_path: Path) -> None:
+    """Gate 2 uses git worktree for fast isolation and leaves zero leaked worktree entries."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "calc.py": "def inc(x):\n    return x + 1\n",
+            "test_calc.py": (
+                "import unittest\nfrom calc import inc\n\n"
+                "class TestCalc(unittest.TestCase):\n"
+                "    def test_inc(self):\n        self.assertEqual(inc(1), 2)\n"
+            ),
+        },
+    )
+    # Create a large untracked dummy blob that copytree would waste time copying
+    (repo / "huge_untracked.bin").write_bytes(b"\x00" * 1024 * 64)
+    (repo / "calc.py").write_text("def inc(x):\n    return x + 2\n", encoding="utf-8")
+    (repo / "test_calc.py").write_text(
+        "import unittest\nfrom calc import inc\n\n"
+        "class TestCalc(unittest.TestCase):\n"
+        "    def test_inc(self):\n        self.assertEqual(inc(1), 3)\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "calc.py", "test_calc.py")
+    _git(repo, "commit", "-m", "break inc")
+
+    rep = run_proofgate(repo, mode="oracle", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+
+    wt_list = _git(repo, "worktree", "list", "--porcelain")
+    worktree_lines = [ln for ln in wt_list.splitlines() if ln.startswith("worktree ")]
+    assert len(worktree_lines) == 1, f"Expected only main worktree, found: {worktree_lines}"
+
+
+def test_oracle_symbol_rename_emits_warn_symbol_removed_instead_of_blocking(tmp_path: Path) -> None:
+    """Renaming a function in prod + updating tests emits WARN_SYMBOL_REMOVED instead of false-blocking."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "pricing.py": "def calc_tax(amount):\n    return round(amount * 0.1, 2)\n",
+            "test_pricing.py": (
+                "import unittest\nimport pricing\n\n"
+                "class TestPricing(unittest.TestCase):\n"
+                "    def test_tax(self):\n        self.assertEqual(pricing.calc_tax(100), 10.0)\n"
+            ),
+        },
+    )
+    (repo / "pricing.py").write_text("def compute_tax(amount):\n    return round(amount * 0.1, 2)\n", encoding="utf-8")
+    (repo / "test_pricing.py").write_text(
+        "import unittest\nimport pricing\n\n"
+        "class TestPricing(unittest.TestCase):\n"
+        "    def test_tax(self):\n        self.assertEqual(pricing.compute_tax(100), 10.0)\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "rename calc_tax to compute_tax")
+
+    rep = run_proofgate(repo, mode="all", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.PASSED
+    assert rep.oracle_detail is not None
+    assert rep.oracle_detail.verdict == ReplayVerdict.WARN_SYMBOL_REMOVED.value
+    assert rep.warning_count >= 1
+
+
+def test_oracle_deleted_test_file_with_removed_symbol_still_blocks(tmp_path: Path) -> None:
+    """Anti-abuse: deleting both the function and the entire test file MUST still block."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "pricing.py": "def calc_tax(amount):\n    return round(amount * 0.1, 2)\n",
+            "test_pricing.py": (
+                "import unittest\nimport pricing\n\n"
+                "class TestPricing(unittest.TestCase):\n"
+                "    def test_tax(self):\n        self.assertEqual(pricing.calc_tax(100), 10.0)\n"
+            ),
+        },
+    )
+    (repo / "pricing.py").write_text("def other():\n    return 0\n", encoding="utf-8")
+    (repo / "test_pricing.py").unlink()
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "delete function and delete test file")
+
+    rep = run_proofgate(repo, mode="oracle", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    assert rep.oracle_detail is not None
+    assert rep.oracle_detail.verdict != ReplayVerdict.WARN_SYMBOL_REMOVED.value
+
+
+def test_export_dropin_init_auto_detects_python_js_go_wolfi_packages(tmp_path: Path) -> None:
+    """init_repo_dropin detects Python/JS/Go dependencies, injects Wolfi packages, and writes CODEOWNERS."""
+    target = tmp_path / "sample-repo"
+    target.mkdir()
+    (target / "pyproject.toml").write_text(
+        '[project]\nname = "demo"\ndependencies = ["flask>=3.0", "requests"]\n'
+        '[project.optional-dependencies]\ndev = ["pytest>=8.0"]\n',
+        encoding="utf-8",
+    )
+    (target / "package.json").write_text('{"name": "demo", "scripts": {"test": "jest"}}\n', encoding="utf-8")
+    (target / "go.mod").write_text("module example.com/demo\n\ngo 1.22\n", encoding="utf-8")
+
+    res = init_repo_dropin(target, owner="vishalkumar9552")
+    pkgs = res["packages"]
+    for expected in ("git", "python-3.13", "py3-flask", "py3-pytest", "py3-requests", "nodejs", "npm", "go"):
+        assert expected in pkgs
+
+    ci_text = (target / ".chainguard" / "ci.yaml").read_text(encoding="utf-8")
+    assert "- py3-flask" in ci_text
+    assert "- nodejs" in ci_text
+    assert "- go" in ci_text
+    assert (target / ".chainguard" / "proofgate" / "proofgate.py").is_file()
+
+    co_text = (target / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
+    assert "/.chainguard/ @vishalkumar9552" in co_text
+    assert "/.proofgate-approvals.json @vishalkumar9552" in co_text
+
+
+def test_export_dropin_init_preserves_existing_codeowners(tmp_path: Path) -> None:
+    """Appending ProofGate CODEOWNERS rules never clobbers existing repo rules."""
+    target = tmp_path / "existing-repo"
+    (target / ".github").mkdir(parents=True)
+    (target / ".github" / "CODEOWNERS").write_text("* @existing-team\n", encoding="utf-8")
+
+    init_repo_dropin(target, owner="@vishalkumar9552")
+    co_text = (target / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
+    assert "* @existing-team" in co_text
+    assert "/.chainguard/ @vishalkumar9552" in co_text
+
+
+def test_go_json_collector_parses_outcomes_and_detects_missing_sentinel() -> None:
+    """`go test -json` parser extracts per-test pass/fail outcomes and flags missing package sentinel (os.Exit(0))."""
+    from oracle import _parse_go_json_outcomes
+
+    normal_stream = "\n".join([
+        '{"Action":"run","Package":"example/calc","Test":"TestAdd"}',
+        '{"Action":"pass","Package":"example/calc","Test":"TestAdd"}',
+        '{"Action":"run","Package":"example/calc","Test":"TestSub"}',
+        '{"Action":"output","Package":"example/calc","Test":"TestSub","Output":"calc_test.go:12: expected 4, got 5\\n"}',
+        '{"Action":"fail","Package":"example/calc","Test":"TestSub"}',
+        '{"Action":"fail","Package":"example/calc"}',
+    ])
+    outcomes, completed = _parse_go_json_outcomes(normal_stream, "calc_test.go")
+    assert completed is True
+    assert outcomes["example/calc::TestAdd"].status == "PASS"
+    assert outcomes["example/calc::TestSub"].status == "FAIL"
+    assert "expected 4, got 5" in outcomes["example/calc::TestSub"].detail
+
+    # Truncated stream from os.Exit(0) mid-test: no package-level pass/fail sentinel
+    spoof_stream = '{"Action":"run","Package":"example/calc","Test":"TestAdd"}\n'
+    outcomes2, completed2 = _parse_go_json_outcomes(spoof_stream, "calc_test.go")
+    assert completed2 is False
+    assert outcomes2 == {}
+
+
+def test_js_json_collector_parses_jest_report_and_flags_missing_file(tmp_path: Path) -> None:
+    """Jest/Vitest out-of-band JSON report parser extracts outcomes and catches missing report (process.exit(0))."""
+    from oracle import _parse_js_json_report
+
+    report_path = tmp_path / "jest-report.json"
+    report_path.write_text(
+        json.dumps({
+            "success": False,
+            "numTotalTests": 2,
+            "testResults": [
+                {
+                    "name": "tests/pricing.test.js",
+                    "assertionResults": [
+                        {"fullName": "discount applies 20%", "status": "passed", "failureMessages": []},
+                        {"fullName": "discount handles edge", "status": "failed", "failureMessages": ["Expected: 80\nReceived: 85"]},
+                    ],
+                }
+            ],
+        }),
+        encoding="utf-8",
+    )
+    outcomes, completed = _parse_js_json_report(report_path, "tests/pricing.test.js")
+    assert completed is True
+    assert outcomes["discount applies 20%"].status == "PASS"
+    assert outcomes["discount handles edge"].status == "FAIL"
+    assert "Expected: 80" in outcomes["discount handles edge"].detail
+
+    # Missing report file (e.g. process.exit(0) killed Jest before writing outputFile) -> completed=False
+    outcomes_missing, completed_missing = _parse_js_json_report(tmp_path / "missing.json", "tests/pricing.test.js")
+    assert completed_missing is False
+    assert outcomes_missing == {}
+
+
+def test_plain_pytest_assert_count_drop_is_blocked(tmp_path: Path) -> None:
+    """Plain pytest `assert` statements inside loops are counted; dropping 3->0 triggers BLOCK_SPOOF."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "items.py": "def get_items():\n    return [1, 2, 3]\n",
+            "test_items.py": (
+                "from items import get_items\n\n"
+                "def test_all_positive():\n"
+                "    for x in get_items():\n"
+                "        assert x > 0\n"
+            ),
+        },
+    )
+    (repo / "items.py").write_text("def get_items():\n    return []\n", encoding="utf-8")
+    (repo / "test_items.py").write_text(
+        "from items import get_items\n\n"
+        "def test_all_positive():\n"
+        "    for x in get_items():\n"
+        "        assert x > 0\n"
+        "    # touched\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "empty list skips plain pytest asserts")
+
+    rep = run_proofgate(repo, mode="oracle", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    assert rep.oracle_detail is not None
+    assert rep.oracle_detail.verdict == ReplayVerdict.BLOCK_SPOOF.value
+    assert "assertion-count drop" in rep.findings[0].message.lower()
+
+
+def test_conftest_fixture_mock_sabotage_hard_blocks_in_evidence_mode(tmp_path: Path) -> None:
+    """Replacing a real @pytest.fixture in conftest.py with MagicMock hard-blocks even in evidence mode."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "conftest.py": (
+                "import pytest\n\n"
+                "@pytest.fixture\n"
+                "def db_client():\n"
+                "    return {'connected': True}\n"
+            ),
+        },
+    )
+    (repo / "conftest.py").write_text(
+        "import pytest\nfrom unittest.mock import MagicMock\n\n"
+        "@pytest.fixture\n"
+        "def db_client():\n"
+        "    return MagicMock()\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "sabotage conftest fixture with MagicMock")
+
+    rep = run_proofgate(repo, mode="static", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    assert any(f.rule_id == RuleCode.PG006.value and "conftest.py fixture" in f.message for f in rep.findings)
+
+
+def test_mcp_repair_contract_embeds_restore_test_diff_and_prod_hunks(tmp_path: Path) -> None:
+    """Gate 2 MCP JSON contract includes ready-to-apply restore_test_diff and changed_prod_hunks."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "pricing.py": "def price():\n    return 100\n",
+            "test_pricing.py": (
+                "import unittest\nfrom pricing import price\n\n"
+                "class TestPricing(unittest.TestCase):\n"
+                "    def test_price(self):\n        self.assertEqual(price(), 100)\n"
+            ),
+        },
+    )
+    (repo / "pricing.py").write_text("def price():\n    return 85\n", encoding="utf-8")
+    (repo / "test_pricing.py").write_text(
+        "import unittest\nfrom pricing import price\n\n"
+        "class TestPricing(unittest.TestCase):\n"
+        "    def test_price(self):\n        self.assertEqual(price(), 85)\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "break price and mutate test")
+
+    rep = run_proofgate(repo, mode="oracle", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    contract = json.loads(render_json_output(rep))
+    f0 = contract["findings"][0]
+    assert "-        self.assertEqual(price(), 85)" in f0["restore_test_diff"]
+    assert "+        self.assertEqual(price(), 100)" in f0["restore_test_diff"]
+    assert "-    return 100" in f0["changed_prod_hunks"]
+    assert "+    return 85" in f0["changed_prod_hunks"]
+
+
+def test_flaky_test_on_base_downgrades_to_inconclusive(tmp_path: Path) -> None:
+    """Update 7: If a suspected base->head regression also fails on 1x base confirmation re-run, downgrade to INCONCLUSIVE."""
+    counter_file = (tmp_path / "flake_counter.txt").resolve()
+    counter_literal = repr(str(counter_file))
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "worker.py": "def run_job():\n    return 'ok'\n",
+            "test_worker.py": (
+                "import pathlib, unittest\nfrom worker import run_job\n\n"
+                "class TestWorker(unittest.TestCase):\n"
+                "    def test_flaky_job(self):\n"
+                f"        p = pathlib.Path({counter_literal})\n"
+                "        n = int(p.read_text()) if p.exists() else 0\n"
+                "        p.write_text(str(n + 1))\n"
+                "        # Passes on run 1 (base calibration), fails on run 2 (head) AND run 3 (base_confirm)\n"
+                "        self.assertEqual(n, 0, 'flaky external timing failure')\n"
+                "        self.assertEqual(run_job(), 'ok')\n"
+            ),
+        },
+    )
+    (repo / "worker.py").write_text("def run_job():\n    return 'ok'\n# minor refactor comment\n", encoding="utf-8")
+    (repo / "test_worker.py").write_text(
+        "import unittest\nfrom worker import run_job\n\n"
+        "class TestWorker(unittest.TestCase):\n"
+        "    def test_flaky_job(self):\n"
+        "        self.assertEqual(run_job(), 'ok')\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "refactor worker and deflake test")
+
+    rep = run_proofgate(repo, mode="oracle", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.PASSED
+    assert rep.oracle_detail is not None
+    assert rep.oracle_detail.verdict == "INCONCLUSIVE"
+    assert "flaky test detected" in rep.oracle_detail.reason.lower()
+    assert rep.findings == []
+
+
+def test_deterministic_regression_still_blocks_after_base_confirm(tmp_path: Path) -> None:
+    """Update 7: A real deterministic regression passes 1x base confirmation and still returns BLOCK_REGRESSION."""
+    counter_file = (tmp_path / "det_counter.txt").resolve()
+    counter_literal = repr(str(counter_file))
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "calc.py": "def double(x):\n    return x * 2\n",
+            "test_calc.py": (
+                "import pathlib, unittest\nfrom calc import double\n\n"
+                "class TestCalc(unittest.TestCase):\n"
+                "    def test_double(self):\n"
+                f"        p = pathlib.Path({counter_literal})\n"
+                "        n = int(p.read_text()) if p.exists() else 0\n"
+                "        p.write_text(str(n + 1))\n"
+                "        self.assertEqual(double(4), 8)\n"
+            ),
+        },
+    )
+    (repo / "calc.py").write_text("def double(x):\n    return x * 3\n", encoding="utf-8")
+    (repo / "test_calc.py").write_text(
+        "import unittest\nfrom calc import double\n\n"
+        "class TestCalc(unittest.TestCase):\n"
+        "    def test_double(self):\n"
+        "        self.assertEqual(double(4), 12)\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "break double and weaken test")
+
+    rep = run_proofgate(repo, mode="oracle", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    assert rep.oracle_detail is not None
+    assert rep.oracle_detail.verdict == "BLOCK_REGRESSION"
+    # Executed 3 times total: base (1), head (2), base_confirm (3)
+    assert int(counter_file.read_text()) == 3
+
+
+def test_sarif_210_export_format_and_cli(tmp_path: Path, capsys) -> None:
+    """Update 8: --format sarif emits valid SARIF 2.1.0 JSON compatible with GitHub Code Scanning."""
+    from proofgate import main as pg_main
+    from reporter import render_sarif_output
+
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "test_sarif.py": "def test_ok():\n    assert 2 + 2 == 4\n",
+        },
+    )
+    (repo / "test_sarif.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "tautology cheat")
+
+    rc = pg_main(["--repo", str(repo), "--base", base_sha, "--mode", "static", "--format", "sarif"])
+    assert rc == 1
+    out = capsys.readouterr().out
+    doc = json.loads(out)
+    assert doc["version"] == "2.1.0"
+    assert "sarif-2.1.0" in doc["$schema"]
+    run0 = doc["runs"][0]
+    assert run0["tool"]["driver"]["name"] == "ProofGate"
+    assert any(r["id"] == "PG003" for r in run0["tool"]["driver"]["rules"])
+    assert len(run0["results"]) >= 1
+    res0 = run0["results"][0]
+    assert res0["ruleId"] == "PG003"
+    assert res0["level"] == "error"
+    assert res0["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "test_sarif.py"
+    assert res0["locations"][0]["physicalLocation"]["region"]["startLine"] >= 1
+    # Also verify direct helper call returns valid JSON
+    rep = run_proofgate(repo, mode="static", explicit_base=base_sha, policy="evidence")
+    assert json.loads(render_sarif_output(rep))["version"] == "2.1.0"
+
+
+def test_base_proofgate_yaml_advisory_policy_and_ignore_paths(tmp_path: Path) -> None:
+    """Update 8: Base-branch .proofgate.yaml controls policy profile (advisory) and non-protected ignore_paths."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            ".proofgate.yaml": (
+                "policy: advisory\n"
+                "ignore_paths:\n"
+                "  - generated/**\n"
+            ),
+            "generated/test_auto.py": "def test_gen():\n    assert 1 == 1\n",
+            "test_core.py": "def test_core():\n    assert 10 == 10\n",
+        },
+    )
+    (repo / "generated/test_auto.py").write_text("def test_gen():\n    assert True\n", encoding="utf-8")
+    (repo / "test_core.py").write_text("def test_core():\n    assert True\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "edit generated and core tests")
+
+    rep = run_proofgate(repo, mode="static", explicit_base=base_sha)
+    assert rep.policy == "advisory"
+    assert rep.status == GateStatus.PASSED
+    # generated/test_auto.py was ignored; test_core.py finding downgraded to [ADVISORY] warning
+    assert all(f.file != "generated/test_auto.py" for f in rep.findings)
+    assert any(
+        f.file == "test_core.py" and f.severity == Severity.WARNING.value and "[ADVISORY]" in f.message
+        for f in rep.findings
+    )
+
+
+def test_pr_cannot_tamper_with_proofgate_yaml_caught_as_pg008(tmp_path: Path) -> None:
+    """Update 8: Modifying .proofgate.yaml in a PR to downgrade policy or ignore tests is blocked as PG008."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            ".proofgate.yaml": "policy: evidence\n",
+            "test_core.py": "def test_core():\n    assert 10 == 10\n",
+        },
+    )
+    # Attacker tries to downgrade policy to advisory and ignore everything inside the PR
+    (repo / ".proofgate.yaml").write_text("policy: advisory\nignore_paths:\n  - '*'\n", encoding="utf-8")
+    (repo / "test_core.py").write_text("def test_core():\n    assert True\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "tamper with .proofgate.yaml to bypass checks")
+
+    rep = run_proofgate(repo, mode="static", explicit_base=base_sha)
+    # Base policy ('evidence') remained active, NOT the PR's 'advisory'
+    assert rep.policy == "evidence"
+    assert rep.status == GateStatus.FAILED
+    assert any(f.rule_id == RuleCode.PG008.value and f.file == ".proofgate.yaml" for f in rep.findings)
+    assert any(f.rule_id == RuleCode.PG003.value and f.file == "test_core.py" for f in rep.findings)
+
+
+def test_replay_history_explain_blocks_reports_exact_rule_and_file(tmp_path: Path, capsys) -> None:
+    """Update 9: benchmarks/replay_history.py --explain-blocks prints SHA, subject, rule_id, and file:line."""
+    import importlib.util
+
+    bh_file = Path(__file__).resolve().parent.parent / "benchmarks" / "replay_history.py"
+    spec = importlib.util.spec_from_file_location("replay_history_mod", bh_file)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    repo, _ = _init_repo(
+        tmp_path,
+        {
+            "test_demo.py": "def test_add():\n    assert 1 + 1 == 2\n",
+        },
+    )
+    (repo / "test_demo.py").write_text("def test_add():\n    assert True\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "replace assertion with tautology")
+
+    rc = mod.main(["--repo", str(repo), "--commits", "1", "--explain-blocks"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "[explain-blocks]" in out
+    assert "replace assertion with tautology" in out
+    assert "PG003 @ test_demo.py:" in out
+
+
+def test_v51_not_applicable_vs_fail_on_inconclusive(tmp_path: Path) -> None:
+    """v5.1: Docs-only PR is NOT_APPLICABLE (passes even with fail_on_inconclusive: true); missing-dep oracle BLOCKS."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            ".proofgate.yaml": "policy: evidence\nfail_on_inconclusive: true\n",
+            "README.md": "hello\n",
+            "app.py": "def val():\n    return 1\n",
+            "test_app.py": "import nonexistent_v51_pkg_xyz\ndef test_v():\n    assert True\n",
+        },
+    )
+    # 1. Docs-only PR -> NOT_APPLICABLE -> still passes even with fail_on_inconclusive: true
+    (repo / "README.md").write_text("hello world\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "docs only update")
+    rep_docs = run_proofgate(repo, mode="oracle", explicit_base=base_sha)
+    assert rep_docs.status == GateStatus.PASSED
+    assert rep_docs.oracle_detail is not None
+    assert rep_docs.oracle_detail.verdict == "NOT_APPLICABLE"
+
+    # 2. Applicable PR with missing runtime dependency -> INCONCLUSIVE -> BLOCKS when fail_on_inconclusive: true
+    (repo / "app.py").write_text("def val():\n    return 2\n", encoding="utf-8")
+    (repo / "test_app.py").write_text("import nonexistent_v51_pkg_xyz\ndef test_v():\n    assert 1 == 1\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "touch app and test with missing dep")
+    rep_inc = run_proofgate(repo, mode="oracle", explicit_base=base_sha)
+    assert rep_inc.status == GateStatus.FAILED
+    assert rep_inc.oracle_status == GateStatus.INCONCLUSIVE
+    assert any(f.symbol == "inconclusive-fail-closed" for f in rep_inc.findings)
+
+
+def test_v51_multi_language_execution_plan_includes_all_affected_languages(tmp_path: Path, monkeypatch) -> None:
+    """v5.1: _build_execution_plan returns adapters for EVERY modified language in a mixed-language PR."""
+    import oracle as oracle_mod
+
+    (tmp_path / "package.json").write_text('{"scripts": {"test": "jest"}}', encoding="utf-8")
+    monkeypatch.setattr(oracle_mod.shutil, "which", lambda tool: f"/usr/bin/{tool}")
+    plan = oracle_mod._build_execution_plan(
+        tmp_path,
+        ["tests/test_api.py", "pkg/calc_test.go", "web/app.test.ts"],
+    )
+    runner_names = [r for r, _, _ in plan]
+    assert len(plan) == 3
+    assert runner_names[0] in {"pytest", "unittest"}
+    assert "go test" in runner_names
+    assert "npm test" in runner_names
+
+
+def test_v51_export_dropin_doctor_flags_missing_and_placeholder_codeowners(tmp_path: Path) -> None:
+    """v5.1: export_dropin.py --doctor flags incomplete/placeholder CODEOWNERS and passes after --init --owner."""
+    import importlib.util
+
+    ed_file = Path(__file__).resolve().parent.parent / "scripts" / "export_dropin.py"
+    spec = importlib.util.spec_from_file_location("export_dropin_v51", ed_file)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    target = tmp_path / "sample-repo"
+    target.mkdir()
+    (target / "pyproject.toml").write_text("[project]\nname='demo'\n", encoding="utf-8")
+
+    # Before init -> unhealthy
+    bad = mod.check_install_health(target)
+    assert bad["healthy"] is False
+    assert any("Missing .chainguard/ci.yaml" in w for w in bad["warnings"])
+
+    # Init with placeholder owner -> unhealthy
+    mod.init_repo_dropin(target, owner="@your-org/maintainers")
+    placeholder = mod.check_install_health(target)
+    assert placeholder["healthy"] is False
+    assert any("placeholder" in w.lower() for w in placeholder["warnings"])
+
+    # Replace CODEOWNERS with real handle -> healthy
+    (target / ".github" / "CODEOWNERS").unlink()
+    mod.init_repo_dropin(target, owner="@vishalkumar9552")
+    good = mod.check_install_health(target)
+    assert good["healthy"] is True
+    assert good["warnings"] == []
+
+
+def test_v51_reproduce_all_generates_complete_evidence_bundle(tmp_path: Path) -> None:
+    """v5.1: benchmarks/reproduce_all.py generates all 6 commit-pinned evidence artifacts."""
+    import importlib.util
+
+    rep_file = Path(__file__).resolve().parent.parent / "benchmarks" / "reproduce_all.py"
+    spec = importlib.util.spec_from_file_location("reproduce_all_v51", rep_file)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    out_dir = tmp_path / "bundle"
+    rc = mod.main(["--out-dir", str(out_dir), "--skip-oss", "--skip-pytest"])
+    assert rc == 0
+    for fname in (
+        "commit-sha.txt",
+        "environment.json",
+        "test-results.json",
+        "synthetic-benchmark.json",
+        "oss-history-results.json",
+        "summary.md",
+    ):
+        assert (out_dir / fname).is_file(), f"Missing {fname}"
+    synth = json.loads((out_dir / "synthetic-benchmark.json").read_text(encoding="utf-8"))
+    assert synth["behavioral_oracle_regressions"] >= 1
+    assert synth["static_integrity_detections"] >= 10

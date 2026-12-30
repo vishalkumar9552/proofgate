@@ -1,0 +1,9 @@
+{
+  "timestamp_utc": "2026-12-30T13:27:15.037748+00:00",
+  "commit_sha": "d87fe7d05b8745a691b52174d3a65ced0fed1e49",
+  "dirty_worktree": true,
+  "os": "Windows-11-10.0.26300-SP0",
+  "python_version": "3.13.5",
+  "pytest_version": "pytest 8.3.4",
+  "chainctl_version": "____   _   _      _      ___   _   _    ____   _____   _"
+}
