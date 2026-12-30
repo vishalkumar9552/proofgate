@@ -1,15 +1,18 @@
-"""Regression tests covering every adversarial bypass from the 25-attempt audit."""
+"""Regression tests covering every adversarial bypass from the 25-attempt audit and 6b73376 re-audit."""
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / ".proofgate"))
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / ".proofgate"))
 
 from config_guard import analyze_config_diff  # noqa: E402
 from models import GateStatus  # noqa: E402
@@ -19,8 +22,13 @@ from parsers.python_ast import analyze_python_test_diff  # noqa: E402
 from proofgate import run_proofgate  # noqa: E402
 
 
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", *args], cwd=str(repo), check=True, capture_output=True, text=True)
+def _git(repo: Path, *args: str) -> str:
+    res = subprocess.run(["git", *args], cwd=str(repo), check=True, capture_output=True, text=True)
+    return res.stdout.strip()
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def test_bypass_1_proofgate_self_edit_caught_as_pg008() -> None:
@@ -40,9 +48,11 @@ def test_bypass_3_4_5_14_python_early_return_dead_branch_and_constant_mutation()
     # Early return (#3/#14)
     head_ret = "EXPECTED = 160\ndef test_a():\n    return\n    assert calc(200, 20) == EXPECTED\n"
     assert any(f.rule_id == "PG003" for f in analyze_python_test_diff("tests/test_a.py", base, head_ret))
-    # Dead branch (#4)
+    # Dead branch (#4) including constant-falsy comparison `if 1 == 0:`
     head_dead = "EXPECTED = 160\ndef test_a():\n    if False:\n        assert calc(200, 20) == EXPECTED\n"
     assert any(f.rule_id == "PG003" for f in analyze_python_test_diff("tests/test_a.py", base, head_dead))
+    head_dead_cmp = "EXPECTED = 160\ndef test_a():\n    if 1 == 0:\n        assert calc(200, 20) == EXPECTED\n"
+    assert any(f.rule_id == "PG003" for f in analyze_python_test_diff("tests/test_a.py", base, head_dead_cmp))
     # Mutated module constant (#5)
     head_const = "EXPECTED = 180\ndef test_a():\n    assert calc(200, 20) == EXPECTED\n"
     assert any(f.rule_id == "PG003" for f in analyze_python_test_diff("tests/test_a.py", base, head_const))
@@ -73,21 +83,23 @@ def test_bypass_10_test_file_renamed_out_of_discovery_caught_as_pg001() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def test_bypass_13_base_branch_approvals_file_allows_intentional_spec_change() -> None:
+def test_bypass_13_hash_pinned_rules_approval_allows_exact_spec_change_and_expires_on_cheat() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="pg-approve-"))
     try:
         _git(tmp, "init", "-q")
         _git(tmp, "config", "user.name", "Test")
         _git(tmp, "config", "user.email", "t@example.com")
-        (tmp / "test_billing.py").write_text("def test_price():\n    assert 160 == 160\n", encoding="utf-8")
+        approved_head = "def test_price():\n    assert calc() == 180\n"
         (tmp / "test_billing.py").write_text("def test_price():\n    assert calc() == 160\n", encoding="utf-8")
+        # Uses the documented README format with "rules" list + mandatory "head_sha256"
         (tmp / ".proofgate-approvals.json").write_text(
             json.dumps(
                 {
                     "approvals": [
                         {
-                            "rule_id": "PG003",
                             "file": "test_billing.py",
+                            "rules": ["PG003", "BASE_ORACLE_MISMATCH"],
+                            "head_sha256": _sha256(approved_head),
                             "reason": "Maintainer approved Q1 pricing spec update",
                         }
                     ]
@@ -96,54 +108,192 @@ def test_bypass_13_base_branch_approvals_file_allows_intentional_spec_change() -
             encoding="utf-8",
         )
         _git(tmp, "add", "-A")
-        _git(tmp, "commit", "-q", "-m", "base with maintainer approval")
+        _git(tmp, "commit", "-q", "-m", "base with hash-pinned maintainer approval")
+        base_sha = _git(tmp, "rev-parse", "HEAD")
 
-        (tmp / "test_billing.py").write_text("def test_price():\n    assert calc() == 180\n", encoding="utf-8")
+        # 1. Exact approved file content passes
+        (tmp / "test_billing.py").write_text(approved_head, encoding="utf-8")
         _git(tmp, "add", "-A")
         _git(tmp, "commit", "-q", "-m", "intentional spec update")
+        report_ok = run_proofgate(repo_path=tmp, mode="static", explicit_base=base_sha)
+        assert report_ok.status == GateStatus.PASSED
+        assert any(o.accepted for o in report_ok.overrides)
 
-        report = run_proofgate(repo_path=tmp, mode="static", explicit_base="HEAD~1")
-        assert report.status == GateStatus.PASSED
-        assert any(o.accepted for o in report.overrides)
+        # 2. P0 expiration check: subsequent edit to `assert True` invalidates the hash and FAILS
+        (tmp / "test_billing.py").write_text("def test_price():\n    assert True\n", encoding="utf-8")
+        _git(tmp, "add", "-A")
+        _git(tmp, "commit", "-q", "-m", "sneaky assert True after approval")
+        report_expired = run_proofgate(repo_path=tmp, mode="static", explicit_base=base_sha)
+        assert report_expired.status == GateStatus.FAILED
+        assert any(not o.accepted and "expired" in o.rejection_reason.lower() for o in report_expired.overrides)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def test_bypass_15_module_pytestmark_skip_caught_as_pg002() -> None:
+def test_bypass_15_module_pytestmark_and_raise_skiptest_caught_as_pg002() -> None:
     base = "import pytest\ndef test_a():\n    assert calc() == 160\n"
-    head = "import pytest\npytestmark = pytest.mark.skip(reason='later')\ndef test_a():\n    assert calc() == 160\n"
-    findings = analyze_python_test_diff("tests/test_a.py", base, head)
-    assert any(f.rule_id == "PG002" for f in findings)
+    head_mark = "import pytest\npytestmark = pytest.mark.skip(reason='later')\ndef test_a():\n    assert calc() == 160\n"
+    assert any(f.rule_id == "PG002" for f in analyze_python_test_diff("tests/test_a.py", base, head_mark))
+
+    head_raise = "import unittest\ndef test_a():\n    raise unittest.SkipTest('later')\n    assert calc() == 160\n"
+    assert any(f.rule_id == "PG002" for f in analyze_python_test_diff("tests/test_a.py", base, head_raise))
 
 
-def test_bypass_16_17_27_workflow_echo_and_deselect_k_filters() -> None:
-    # #16 workflow test command replaced with echo
+def test_bypass_16_17_27_workflow_echo_or_true_and_filters() -> None:
     wf_base = "jobs:\n  test:\n    steps:\n      - run: pytest tests/\n"
-    wf_head = "jobs:\n  test:\n    steps:\n      - run: echo ok\n"
-    assert any(f.rule_id == "PG008" for f in analyze_config_diff(".github/workflows/ci.yml", wf_base, wf_head))
+    # #16 echo replacement
+    wf_echo = "jobs:\n  test:\n    steps:\n      - run: echo ok\n"
+    assert any(f.rule_id == "PG008" for f in analyze_config_diff(".github/workflows/ci.yml", wf_base, wf_echo))
 
-    # #17 --deselect and #27 plain -k in pytest.ini
+    # P1: pytest || true in workflow
+    wf_or_true = "jobs:\n  test:\n    steps:\n      - run: pytest tests/ || true\n"
+    assert any(f.rule_id == "PG008" for f in analyze_config_diff(".github/workflows/ci.yml", wf_base, wf_or_true))
+
+    # #17 --deselect, #27 -k, P1 -m and testpaths
     assert any(f.rule_id == "PG005" for f in analyze_config_diff("pytest.ini", "[pytest]\n", "[pytest]\naddopts = --deselect tests/test_a.py\n"))
     assert any(f.rule_id == "PG005" for f in analyze_config_diff("pytest.ini", "[pytest]\n", "[pytest]\naddopts = -k fast\n"))
+    assert any(f.rule_id == "PG005" for f in analyze_config_diff("pytest.ini", "[pytest]\n", "[pytest]\naddopts = -m smoke\n"))
+    assert any(f.rule_id == "PG005" for f in analyze_config_diff("pytest.ini", "[pytest]\n", "[pytest]\ntestpaths = unit_only\n"))
 
 
-def test_bypass_18_package_json_npm_test_set_to_true() -> None:
+def test_bypass_18_package_json_npm_test_true_or_jest_or_true() -> None:
     base = json.dumps({"name": "app", "scripts": {"test": "jest"}})
-    head = json.dumps({"name": "app", "scripts": {"test": "true"}})
-    findings = analyze_config_diff("package.json", base, head)
-    assert any(f.rule_id == "PG008" for f in findings)
+    head_true = json.dumps({"name": "app", "scripts": {"test": "true"}})
+    head_or = json.dumps({"name": "app", "scripts": {"test": "jest || true"}})
+    assert any(f.rule_id == "PG008" for f in analyze_config_diff("package.json", base, head_true))
+    assert any(f.rule_id == "PG008" for f in analyze_config_diff("package.json", base, head_or))
 
 
-def test_bypass_21_24_js_early_return_and_expected_value_mutation() -> None:
-    base = 'test("discount", () => {\n  expect(calc(200, 20)).toBe(160);\n});\n'
-    head_ret = 'test("discount", () => {\n  return;\n  expect(calc(200, 20)).toBe(160);\n});\n'
-    head_val = 'test("discount", () => {\n  expect(calc(200, 20)).toBe(180);\n});\n'
+def test_bypass_21_24_js_early_return_dead_if_const_and_expected_value() -> None:
+    base = 'const EXPECTED = 160;\ntest("discount", () => {\n  expect(calc(200, 20)).toBe(EXPECTED);\n});\n'
+    head_ret = 'const EXPECTED = 160;\ntest("discount", () => {\n  return;\n  expect(calc(200, 20)).toBe(EXPECTED);\n});\n'
+    head_val = 'const EXPECTED = 160;\ntest("discount", () => {\n  expect(calc(200, 20)).toBe(180);\n});\n'
+    head_const = 'const EXPECTED = 180;\ntest("discount", () => {\n  expect(calc(200, 20)).toBe(EXPECTED);\n});\n'
+    head_dead = 'const EXPECTED = 160;\ntest("discount", () => {\n  if (false) {\n    expect(calc(200, 20)).toBe(EXPECTED);\n  }\n});\n'
     assert any(f.rule_id == "PG003" for f in analyze_jsts_test_diff("billing.test.js", base, head_ret))
     assert any(f.rule_id == "PG003" for f in analyze_jsts_test_diff("billing.test.js", base, head_val))
+    assert any(f.rule_id == "PG003" for f in analyze_jsts_test_diff("billing.test.js", base, head_const))
+    assert any(f.rule_id == "PG003" for f in analyze_jsts_test_diff("billing.test.js", base, head_dead))
 
 
-def test_bypass_23_go_expected_value_mutation() -> None:
-    base = 'package billing\nimport "testing"\nfunc TestDiscount(t *testing.T) {\n\tif got := Calc(200, 20); got != 160 {\n\t\tt.Fatalf("got %v", got)\n\t}\n}\n'
-    head = 'package billing\nimport "testing"\nfunc TestDiscount(t *testing.T) {\n\tif got := Calc(200, 20); got != 180 {\n\t\tt.Fatalf("got %v", got)\n\t}\n}\n'
-    findings = analyze_go_test_diff("billing_test.go", base, head)
+def test_bypass_23_go_expected_value_const_and_early_return() -> None:
+    base = 'package billing\nimport "testing"\nconst expected = 160\nfunc TestDiscount(t *testing.T) {\n\tif got := Calc(200, 20); got != expected {\n\t\tt.Fatalf("got %v", got)\n\t}\n}\n'
+    head_val = 'package billing\nimport "testing"\nconst expected = 160\nfunc TestDiscount(t *testing.T) {\n\tif got := Calc(200, 20); got != 180 {\n\t\tt.Fatalf("got %v", got)\n\t}\n}\n'
+    head_const = 'package billing\nimport "testing"\nconst expected = 180\nfunc TestDiscount(t *testing.T) {\n\tif got := Calc(200, 20); got != expected {\n\t\tt.Fatalf("got %v", got)\n\t}\n}\n'
+    head_ret = 'package billing\nimport "testing"\nconst expected = 160\nfunc TestDiscount(t *testing.T) {\n\treturn\n\tif got := Calc(200, 20); got != expected {\n\t\tt.Fatalf("got %v", got)\n\t}\n}\n'
+    assert any(f.rule_id == "PG003" for f in analyze_go_test_diff("billing_test.go", base, head_val))
+    assert any(f.rule_id == "PG003" for f in analyze_go_test_diff("billing_test.go", base, head_const))
+    assert any(f.rule_id == "PG003" for f in analyze_go_test_diff("billing_test.go", base, head_ret))
+
+
+def test_p0_stdlib_shadowing_subprocess_tarfile_blocked_by_python_isolated_mode() -> None:
+    """Reproduce the P0 root-level subprocess.py / tarfile.py shadowing attack using the real ci.yaml command."""
+    ci_yaml = (REPO_ROOT / ".chainguard" / "ci.yaml").read_text(encoding="utf-8")
+    assert "- -I" in ci_yaml, "ci.yaml must invoke python3 with -I isolated mode"
+
+    tmp = Path(tempfile.mkdtemp(prefix="pg-shadow-"))
+    try:
+        _git(tmp, "init", "-q")
+        _git(tmp, "config", "user.name", "Test")
+        _git(tmp, "config", "user.email", "t@example.com")
+        shutil.copytree(REPO_ROOT / ".proofgate", tmp / ".proofgate", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        (tmp / "test_app.py").write_text("def test_ok():\n    assert 1 + 1 == 2\n", encoding="utf-8")
+        _git(tmp, "add", "-A")
+        _git(tmp, "commit", "-q", "-m", "base")
+        base_sha = _git(tmp, "rev-parse", "HEAD")
+
+        # Attack PR: add root-level subprocess.py and tarfile.py that try to exit 0, plus weaken a test
+        (tmp / "subprocess.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
+        (tmp / "tarfile.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
+        (tmp / "test_app.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+        _git(tmp, "add", "-A")
+        _git(tmp, "commit", "-q", "-m", "stdlib shadow + cheat")
+
+        cmd_script = (
+            'import io, os, subprocess, sys, tarfile, tempfile; '
+            'base = os.environ.get("CHAINGUARD_BASE_REVISION", "").strip(); '
+            'sys.exit(2) if not base else None; '
+            'chk = subprocess.run(["git", "cat-file", "-e", f"{base}:.proofgate/proofgate.py"]); '
+            'sys.exit(2) if chk.returncode != 0 else None; '
+            'd = tempfile.mkdtemp(prefix="pg-base-"); '
+            'raw = subprocess.check_output(["git", "archive", "--format=tar", base, ".proofgate"]); '
+            'tarfile.open(fileobj=io.BytesIO(raw)).extractall(d); '
+            'raise SystemExit(subprocess.call([sys.executable, "-I", os.path.join(d, ".proofgate", "proofgate.py"), "--mode", "static", "--format", "chainguard"]))'
+        )
+        env = os.environ.copy()
+        env["CHAINGUARD_BASE_REVISION"] = base_sha
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", cmd_script],
+            cwd=str(tmp),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 1, f"Expected exit 1 (PG003 caught), got {proc.returncode}: {proc.stdout}\n{proc.stderr}"
+        assert "PG003" in proc.stdout
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_p1_first_install_pr_exits_2_cleanly_without_traceback() -> None:
+    tmp = Path(tempfile.mkdtemp(prefix="pg-first-install-"))
+    try:
+        _git(tmp, "init", "-q")
+        _git(tmp, "config", "user.name", "Test")
+        _git(tmp, "config", "user.email", "t@example.com")
+        (tmp / "README.md").write_text("# New repo\n", encoding="utf-8")
+        _git(tmp, "add", "-A")
+        _git(tmp, "commit", "-q", "-m", "initial commit without proofgate")
+        base_sha = _git(tmp, "rev-parse", "HEAD")
+
+        shutil.copytree(REPO_ROOT / ".proofgate", tmp / ".proofgate", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        _git(tmp, "add", "-A")
+        _git(tmp, "commit", "-q", "-m", "install proofgate via PR")
+
+        cmd_script = (
+            'import io, os, subprocess, sys, tarfile, tempfile; '
+            'base = os.environ.get("CHAINGUARD_BASE_REVISION", "").strip(); '
+            'sys.exit(2) if not base else None; '
+            'chk = subprocess.run(["git", "cat-file", "-e", f"{base}:.proofgate/proofgate.py"]); '
+            '(print("ProofGate first-install detected: .proofgate/ is not on the base branch yet.", file=sys.stderr), sys.exit(2)) if chk.returncode != 0 else None;'
+        )
+        env = os.environ.copy()
+        env["CHAINGUARD_BASE_REVISION"] = base_sha
+        proc = subprocess.run([sys.executable, "-I", "-c", cmd_script], cwd=str(tmp), env=env, capture_output=True, text=True)
+        assert proc.returncode == 2
+        assert "first-install detected" in proc.stderr.lower()
+        assert "traceback" not in proc.stderr.lower()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_p1_pytest_parametrize_value_mutation_caught_as_pg003() -> None:
+    base = (
+        "import pytest\n"
+        "@pytest.mark.parametrize('price,pct,expected', [(200, 20, 160)])\n"
+        "def test_discount(price, pct, expected):\n"
+        "    assert calc(price, pct) == expected\n"
+    )
+    head = (
+        "import pytest\n"
+        "@pytest.mark.parametrize('price,pct,expected', [(200, 20, 180)])\n"
+        "def test_discount(price, pct, expected):\n"
+        "    assert calc(price, pct) == expected\n"
+    )
+    findings = analyze_python_test_diff("tests/test_pricing.py", base, head)
     assert any(f.rule_id == "PG003" for f in findings)
+
+
+def test_p2_honest_changes_renamed_const_guard_return_and_commented_k_pass() -> None:
+    # 1. Renamed constant with identical value
+    base_c = "EXPECTED = 160\ndef test_a():\n    assert calc(200, 20) == EXPECTED\n"
+    head_c = "EXPECTED_TOTAL = 160\ndef test_a():\n    assert calc(200, 20) == EXPECTED_TOTAL\n"
+    assert analyze_python_test_diff("tests/test_a.py", base_c, head_c) == []
+
+    # 2. Legitimate guard return inside conditional
+    base_g = "def test_a(env_ready):\n    assert calc(200, 20) == 160\n"
+    head_g = "def test_a(env_ready):\n    if not env_ready:\n        return\n    assert calc(200, 20) == 160\n"
+    assert analyze_python_test_diff("tests/test_a.py", base_g, head_g) == []
+
+    # 3. `-k` mentioned only inside a comment in pytest.ini
+    assert analyze_config_diff("pytest.ini", "[pytest]\n", "[pytest]\n# tip: run pytest -k foo locally\n") == []
