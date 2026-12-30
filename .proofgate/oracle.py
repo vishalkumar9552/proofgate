@@ -1,24 +1,23 @@
-"""Gate 2: Two-Tree Evidence-Gated Base-Oracle Replay with Nonce-Tagged Anti-Spoof Collector.
+"""Gate 2: Two-Tree Evidence-Gated Base-Oracle Replay.
 
 Runs unmodified base-branch tests on BOTH:
   1. base_tree (base code + base tests) — calibration run
   2. head_tree (head code + base tests) — regression check
 
-For Python repos, tests execute through a closure-isolated /var/tmp bootstrap harness that:
-  - Tags every test outcome and completion sentinel with a per-run 128-bit cryptographic nonce
-    written to a private out-of-band JSONL file (defeating fake stdout 'OK' spoofing).
-  - Snapshots unittest.TestCase.assert* methods before importing repo code and verifies they
-    were not monkeypatched during test execution (defeating in-process assertion neutering).
-  - Requires the signed completion sentinel (defeating os._exit(0) / sys.exit(0) early exit).
-  - Extracts real traceback assertion line numbers and unmodified base test context snippets.
-  - Emits actionable Wolfi package hints on ModuleNotFoundError (returning INCONCLUSIVE).
+Trust boundary (Python):
+  - Parent-observed (trusted): OS process exit status (proc.returncode) and full-identity base
+    test collection inventory (pytest --collect-only / (rel_path, class_qualname, func_name) AST).
+  - Child isolation: safe-path python3 -P, stripped PYTHONPATH, close_fds=True (zero inherited
+    reporting FDs), pre-sys.path pytest import, zero __main__ globals, and zero signing secrets.
+  - Child-reported (defense-in-depth diagnostic, NOT cryptographic attestation): per-test outcomes,
+    completion record, unittest.TestCase.assert* and sys.gettrace() tamper flags, and assertion counts.
+    Records are buffered in memory and written once after the runner returns; duplicate/missing/
+    mismatched records trigger BLOCK_SPOOF.
 """
 
 from __future__ import annotations
 
 import ast
-import hashlib
-import hmac
 import json
 import os
 import re
@@ -27,7 +26,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 from pathlib import Path
 
 from git_diff import ChangedFile
@@ -80,26 +78,26 @@ def _proofgate_bootstrap():
     import traceback
     import unittest
 
-    # Zero signing keys or secrets are placed in the child process.
-    # The parent supervisor independently corroborates OS exit code + AST base test inventory.
-    _pipe_fd = __PIPE_FD_JSON__
+    # Zero signing keys, zero secrets, and zero inherited reporting FDs exist in this child process.
+    # Diagnostic records are buffered in memory and flushed once after test execution returns.
     _report_path = __REPORT_PATH_JSON__
     _work_dir = os.path.realpath(__WORK_DIR_JSON__)
     _test_files = __TEST_FILES_JSON__
     _use_pytest = __USE_PYTEST_JSON__
-
-    # Open the write-only reporting channel BEFORE importing any untrusted repo code.
-    if _pipe_fd is not None:
-        _out_fh = os.fdopen(int(_pipe_fd), "w", encoding="utf-8", buffering=1)
-    else:
-        _out_fh = open(_report_path, "a", encoding="utf-8")
+    _records = []
 
     def _emit(record):
-        _out_fh.write(json.dumps(dict(record), separators=(",", ":")) + "\n")
-        _out_fh.flush()
-        if _pipe_fd is None:
+        _records.append(dict(record))
+
+    def _flush_records():
+        if not _records:
+            return
+        with open(_report_path, "w", encoding="utf-8") as _fh:
+            for _rec in _records:
+                _fh.write(json.dumps(_rec, separators=(",", ":")) + "\n")
+            _fh.flush()
             try:
-                os.fsync(_out_fh.fileno())
+                os.fsync(_fh.fileno())
             except OSError:
                 pass
 
@@ -120,7 +118,7 @@ def _proofgate_bootstrap():
                 "total": 0,
                 "tampered": _shadow_tampered,
             })
-            _out_fh.close()
+            _flush_records()
             return 1
 
     # Append (do not prepend) untrusted repo root after trusted frameworks are loaded.
@@ -326,7 +324,7 @@ def _proofgate_bootstrap():
         return rc
     finally:
         try:
-            _out_fh.close()
+            _flush_records()
         except OSError:
             pass
 
@@ -355,10 +353,24 @@ def _has_pytest_module() -> bool:
         return False
 
 
-def _discover_expected_python_tests(tree_root: Path, py_tests: list[str]) -> set[str]:
-    """Parse unmodified base Python test files via AST in the parent supervisor to know expected test names."""
-    expected: set[str] = set()
+def _discover_expected_python_tests(tree_root: Path, py_tests: list[str]) -> set[tuple[str, str, str]]:
+    """Parse unmodified base Python test files via AST in the parent supervisor.
+
+    Returns full test identities: (rel_posix_path, class_qualname, func_name) so identical
+    function names across different files or nested classes never collide.
+    """
+    expected: set[tuple[str, str, str]] = set()
+
+    def _walk_body(rel_posix: str, body: list[ast.stmt], cls_prefix: str) -> None:
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                expected.add((rel_posix, cls_prefix, node.name))
+            elif isinstance(node, ast.ClassDef):
+                next_prefix = f"{cls_prefix}.{node.name}" if cls_prefix else node.name
+                _walk_body(rel_posix, node.body, next_prefix)
+
     for rel in py_tests:
+        rel_posix = rel.replace("\\", "/")
         fpath = tree_root / rel
         if not fpath.is_file():
             continue
@@ -366,14 +378,39 @@ def _discover_expected_python_tests(tree_root: Path, py_tests: list[str]) -> set
             tree = ast.parse(fpath.read_text(encoding="utf-8", errors="replace"), filename=str(fpath))
         except SyntaxError:
             continue
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
-                expected.add(node.name)
-            elif isinstance(node, ast.ClassDef):
-                for item in node.body:
-                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test_"):
-                        expected.add(item.name)
+        _walk_body(rel_posix, tree.body, "")
     return expected
+
+
+def _collect_base_pytest_nodeids(base_tree: Path, py_tests: list[str]) -> set[str]:
+    """Collect exact canonical pytest node IDs (file::Class::func[param]) from trusted base_tree."""
+    if not py_tests:
+        return set()
+    env = os.environ.copy()
+    env["TMPDIR"] = _scratch_root()
+    env.pop("PYTHONPATH", None)
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-P", "-m", "pytest", "--collect-only", "-q", *py_tests],
+            cwd=str(base_tree),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            close_fds=True,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+    if proc.returncode != 0:
+        return set()
+    nodeids: set[str] = set()
+    for raw in proc.stdout.splitlines():
+        line = raw.strip()
+        if "::" in line and not line.startswith(("=", "-", "WARNING", "ERROR")):
+            nodeids.add(line.replace("\\", "/"))
+    return nodeids
 
 
 def _has_pytest_only_tests(tree_root: Path, py_tests: list[str]) -> bool:
@@ -399,40 +436,67 @@ def _has_pytest_only_tests(tree_root: Path, py_tests: list[str]) -> bool:
     return has_top_level_fn and not has_unittest_cls
 
 
+def _has_dynamic_import_calls(tree: ast.AST) -> bool:
+    """Return True when an AST contains dynamic import calls (importlib.import_module / __import__)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            fn = node.func
+            if isinstance(fn, ast.Name) and fn.id == "__import__":
+                return True
+            if isinstance(fn, ast.Attribute) and fn.attr == "import_module":
+                return True
+    return False
+
+
 def _discover_impacted_python_tests(
     tree_root: Path,
     modified_tests: list[str],
     modified_prod: list[str],
 ) -> list[str]:
-    """Select modified Python tests PLUS any base Python test file importing a modified production module."""
+    """Select modified Python tests PLUS base Python tests importing modified production modules.
+
+    Conservative fallback: if any base test/conftest uses dynamic imports (`importlib.import_module`,
+    `__import__`) OR if a modified Python production module matches zero direct test imports,
+    escalates to `_discover_all_python_tests(tree_root)` so indirect regressions are not missed.
+    """
     selected: list[str] = [t for t in modified_tests if detect_language(t) == "python"]
     seen = set(selected)
-    prod_mods: set[str] = set()
+    all_py_tests = _discover_all_python_tests(tree_root)
+    if not all_py_tests:
+        return selected
+
+    prod_mod_groups: dict[str, set[str]] = {}
     for prod_rel in modified_prod:
         if not prod_rel.endswith(".py"):
             continue
         posix = prod_rel.replace("\\", "/")
+        keys: set[str] = set()
         stem = Path(posix).stem
         if stem and stem != "__init__":
-            prod_mods.add(stem)
+            keys.add(stem)
         dotted = posix[:-3].replace("/", ".")
         if dotted:
-            prod_mods.add(dotted)
+            keys.add(dotted)
             for part in dotted.split("."):
                 if part and part not in {"src", "lib", "app", "__init__"}:
-                    prod_mods.add(part)
+                    keys.add(part)
+        if keys:
+            prod_mod_groups[posix] = keys
 
-    if not prod_mods:
+    if not prod_mod_groups:
         return selected
 
-    for rel in _discover_all_python_tests(tree_root):
-        if rel in seen:
-            continue
+    matched_prod_files: set[str] = set()
+    dynamic_detected = False
+
+    for rel in all_py_tests:
         fpath = tree_root / rel
         try:
             tree = ast.parse(fpath.read_text(encoding="utf-8", errors="replace"), filename=str(fpath))
         except SyntaxError:
             continue
+        if _has_dynamic_import_calls(tree):
+            dynamic_detected = True
         imported: set[str] = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -444,9 +508,28 @@ def _discover_impacted_python_tests(
                     imported.add(node.module)
                     imported.add(node.module.split(".")[0])
                     imported.add(node.module.split(".")[-1])
-        if imported & prod_mods:
-            selected.append(rel)
-            seen.add(rel)
+        for prod_posix, keys in prod_mod_groups.items():
+            if imported & keys:
+                matched_prod_files.add(prod_posix)
+                if rel not in seen:
+                    selected.append(rel)
+                    seen.add(rel)
+
+    # Check conftest.py files for dynamic plugin/module loading as well
+    if not dynamic_detected:
+        for cf in tree_root.rglob("conftest.py"):
+            try:
+                cf_tree = ast.parse(cf.read_text(encoding="utf-8", errors="replace"), filename=str(cf))
+                if _has_dynamic_import_calls(cf_tree):
+                    dynamic_detected = True
+                    break
+            except (SyntaxError, OSError):
+                continue
+
+    unmatched_prod = set(prod_mod_groups.keys()) - matched_prod_files
+    if dynamic_detected or unmatched_prod:
+        return all_py_tests
+
     return selected
 
 
@@ -465,25 +548,44 @@ def _discover_all_python_tests(tree_root: Path) -> list[str]:
     return found
 
 
+def _discover_all_lang_tests(tree_root: Path, lang: str) -> list[str]:
+    """Discover base test files for a given language (`go` or `javascript`)."""
+    skip_dirs = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".proofgate", ".chainguard", "vendor"}
+    found: list[str] = []
+    for root, dirs, files in os.walk(tree_root):
+        dirs[:] = [d for d in sorted(dirs) if d not in skip_dirs]
+        for fname in sorted(files):
+            rel = (Path(root) / fname).relative_to(tree_root).as_posix()
+            if detect_language(rel) == lang and is_test_file(rel):
+                found.append(rel)
+    return found
+
+
 def _build_execution_plan(
     scratch: Path,
     modified_tests: list[str],
     oracle_scope: str = "targeted",
     modified_prod: list[str] | None = None,
 ) -> list[tuple[str, list[str], str]]:
-    """Return an ordered execution plan of (runner_name, runner_arg, primary_test) for ALL affected languages."""
+    """Return an ordered execution plan of (runner_name, runner_arg, primary_test) for ALL affected languages.
+
+    Includes languages from BOTH `modified_tests` and `modified_prod` so a mixed-language PR that
+    changes Go or JS production code without modifying Go/JS test files never omits that adapter.
+    """
     plan: list[tuple[str, list[str], str]] = []
-    langs = {detect_language(t) for t in modified_tests}
-    if oracle_scope in {"impacted", "full"} and modified_prod:
-        langs.update(detect_language(p) for p in modified_prod if detect_language(p))
+    mod_prod = modified_prod or []
+    langs = {detect_language(t) for t in modified_tests if detect_language(t)}
+    langs.update(detect_language(p) for p in mod_prod if detect_language(p))
 
     if "python" in langs:
         if oracle_scope == "full":
             py_tests = _discover_all_python_tests(scratch)
         elif oracle_scope == "impacted":
-            py_tests = _discover_impacted_python_tests(scratch, modified_tests, modified_prod or [])
+            py_tests = _discover_impacted_python_tests(scratch, modified_tests, mod_prod)
         else:
             py_tests = [t for t in modified_tests if detect_language(t) == "python"]
+            if not py_tests:
+                py_tests = _discover_impacted_python_tests(scratch, modified_tests, mod_prod)
         if py_tests:
             has_pytest = bool(shutil.which("pytest") and _has_pytest_module())
             if has_pytest:
@@ -496,25 +598,38 @@ def _build_execution_plan(
 
     if "go" in langs:
         go_tests = [t for t in modified_tests if detect_language(t) == "go"]
+        if not go_tests:
+            go_tests = _discover_all_lang_tests(scratch, "go")
         if go_tests:
             if shutil.which("go"):
                 plan.append(("go test", ["go", "test", "-json", "./..."], go_tests[0]))
             else:
                 plan.append(("go-missing", go_tests, go_tests[0]))
+        else:
+            primary_go = next((p for p in mod_prod if detect_language(p) == "go"), "go.mod")
+            plan.append(("go-no-tests", [], primary_go))
 
     if "javascript" in langs:
         js_tests = [t for t in modified_tests if detect_language(t) == "javascript"]
+        if not js_tests:
+            js_tests = _discover_all_lang_tests(scratch, "javascript")
         if js_tests:
             if (scratch / "package.json").is_file() and shutil.which("npm"):
                 plan.append(("npm test", ["npm", "test", "--", "--watchAll=false"], js_tests[0]))
             else:
                 plan.append(("js-missing", js_tests, js_tests[0]))
+        else:
+            primary_js = next((p for p in mod_prod if detect_language(p) == "javascript"), "package.json")
+            plan.append(("js-no-tests", [], primary_js))
 
     return plan
 
 
+_MISSING_RUNTIME_SENTINELS = {"pytest-missing", "go-missing", "js-missing", "go-no-tests", "js-no-tests"}
+
+
 def _missing_runtime_info(runner_name: str) -> tuple[str, str, str]:
-    """Return (display_runner, missing_module, inconclusive_reason) for a missing-runtime sentinel."""
+    """Return (display_runner, missing_module, inconclusive_reason) for a missing-runtime/coverage sentinel."""
     if runner_name == "pytest-missing":
         return (
             "pytest",
@@ -527,13 +642,25 @@ def _missing_runtime_info(runner_name: str) -> tuple[str, str, str]:
         return (
             "go test",
             "go",
-            "BASE_ORACLE: INCONCLUSIVE — Go test files were modified but the `go` runtime is not installed "
+            "BASE_ORACLE: INCONCLUSIVE — Go code/tests were affected but the `go` runtime is not installed "
             "in this microVM. Add `go` to `environment.packages` in `.chainguard/ci.yaml` to enable Base-Oracle Replay.",
+        )
+    if runner_name == "go-no-tests":
+        return (
+            "go test",
+            "",
+            "BASE_ORACLE: INCONCLUSIVE — Go production code changed but no base `*_test.go` files exist to establish coverage.",
+        )
+    if runner_name == "js-no-tests":
+        return (
+            "npm test",
+            "",
+            "BASE_ORACLE: INCONCLUSIVE — JS/TS production code changed but no base JS/TS test files exist to establish coverage.",
         )
     return (
         "npm test",
         "npm",
-        "BASE_ORACLE: INCONCLUSIVE — JS/TS test files were modified but `npm` (or `package.json`) is unavailable "
+        "BASE_ORACLE: INCONCLUSIVE — JS/TS code/tests were affected but `npm` (or `package.json`) is unavailable "
         "in this microVM. Add `nodejs` and `npm` to `environment.packages` in `.chainguard/ci.yaml` to enable Base-Oracle Replay.",
     )
 
@@ -828,33 +955,44 @@ def _parse_runner_counts(runner_name: str, output: str) -> tuple[int, int, int]:
     return (0, 0, 0)
 
 
+def _normalize_observed_test_triple(tid: str, file_hint: str) -> tuple[str, str, str]:
+    """Normalize a pytest nodeid or unittest id into (rel_posix_path, class_qualname, func_name)."""
+    norm_file = file_hint.replace("\\", "/")
+    if "::" in tid:
+        parts = tid.replace("\\", "/").split("::")
+        rel_path = parts[0] or norm_file
+        func_part = parts[-1].split("[", 1)[0]
+        cls_part = ".".join(parts[1:-1]) if len(parts) > 2 else ""
+        return (rel_path, cls_part, func_part)
+    # unittest format: "test_foo (pkg.mod.TestCls)"
+    func_part = tid.split(" ", 1)[0].strip()
+    cls_part = ""
+    m = re.search(r"\(([^)]+)\)", tid)
+    if m:
+        cls_part = m.group(1).rsplit(".", 1)[-1]
+    return (norm_file, cls_part, func_part)
+
+
 def _run_python_nonce_collector(
     work_copy: Path,
     scratch_dir: Path,
     tag: str,
     runner_name: str,
     py_tests: list[str],
+    expected_nodeids: set[str] | None = None,
 ) -> tuple[int, str, dict[str, TestOutcome], bool, list[str]]:
-    """Run Python tests via isolated-mode (-I) supervisor pipe/file + HMAC-SHA256 anti-spoof collector.
+    """Run Python tests in safe-path mode (-P) with close_fds=True and full-identity inventory corroboration.
 
+    Parent-observed facts: OS exit status (`proc.returncode`) and trusted base test inventory.
+    Child-reported facts (untrusted diagnostic): per-test outcomes, completion record, and tamper flags.
     Returns: (returncode, combined_output, outcomes, completed_sentinel_valid, tampered_methods)
     """
-    # Parent-only attestation key (NEVER passed to child process) + AST expected base test inventory
-    _parent_attest_key = secrets.token_bytes(32)
-    expected_test_names = _discover_expected_python_tests(work_copy, py_tests)
-    report_file = scratch_dir / f"pg-nonce-{tag}-{secrets.token_hex(6)}.jsonl"
+    expected_triples = _discover_expected_python_tests(work_copy, py_tests)
+    report_file = scratch_dir / f"pg-report-{tag}-{secrets.token_hex(6)}.jsonl"
     bootstrap_file = scratch_dir / f"pg-boot-{tag}-{secrets.token_hex(6)}.py"
-
-    use_pipe = os.name == "posix"
-    r_fd: int | None = None
-    w_fd: int | None = None
-    if use_pipe:
-        r_fd, w_fd = os.pipe()
-        os.set_inheritable(w_fd, True)
 
     script = (
         _PYTHON_COLLECTOR_TEMPLATE
-        .replace("__PIPE_FD_JSON__", repr(w_fd if use_pipe else None))
         .replace("__REPORT_PATH_JSON__", json.dumps(str(report_file)))
         .replace("__WORK_DIR_JSON__", json.dumps(str(work_copy)))
         .replace("__TEST_FILES_JSON__", json.dumps(py_tests))
@@ -866,64 +1004,27 @@ def _run_python_nonce_collector(
     env["TMPDIR"] = _scratch_root()
     env.pop("PYTHONPATH", None)
 
+    proc_res = subprocess.run(
+        [sys.executable, "-P", str(bootstrap_file)],
+        cwd=str(work_copy),
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=ORACLE_TIMEOUT_SECONDS,
+        close_fds=True,
+    )
+    proc_rc = proc_res.returncode
+    combined = (proc_res.stdout + "\n" + proc_res.stderr).strip()
     raw_lines: list[str] = []
-    if use_pipe and r_fd is not None and w_fd is not None:
-        pipe_chunks: list[bytes] = []
-
-        def _drain_pipe(fd: int) -> None:
-            with os.fdopen(fd, "rb") as rf:
-                while True:
-                    chunk = rf.read(65536)
-                    if not chunk:
-                        break
-                    pipe_chunks.append(chunk)
-
-        reader = threading.Thread(target=_drain_pipe, args=(r_fd,), daemon=True)
-        reader.start()
-        try:
-            proc = subprocess.Popen(
-                [sys.executable, "-P", str(bootstrap_file)],
-                cwd=str(work_copy),
-                env=env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                pass_fds=(w_fd,),
-            )
-        finally:
-            os.close(w_fd)
-        try:
-            stdout_s, stderr_s = proc.communicate(timeout=ORACLE_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.communicate()
-            reader.join(timeout=2)
-            raise
-        reader.join(timeout=5)
-        proc_rc = proc.returncode
-        combined = ((stdout_s or "") + "\n" + (stderr_s or "")).strip()
-        raw_lines = b"".join(pipe_chunks).decode("utf-8", errors="replace").splitlines()
-    else:
-        proc_res = subprocess.run(
-            [sys.executable, "-P", str(bootstrap_file)],
-            cwd=str(work_copy),
-            env=env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=ORACLE_TIMEOUT_SECONDS,
-        )
-        proc_rc = proc_res.returncode
-        combined = (proc_res.stdout + "\n" + proc_res.stderr).strip()
-        if report_file.is_file():
-            raw_lines = report_file.read_text(encoding="utf-8", errors="replace").splitlines()
+    if report_file.is_file():
+        raw_lines = report_file.read_text(encoding="utf-8", errors="replace").splitlines()
 
     outcomes: dict[str, TestOutcome] = {}
-    completed_valid = False
+    completed_count = 0
     completed_rc: int | None = None
+    completed_total: int | None = None
     tampered_methods: list[str] = []
 
     for raw in raw_lines:
@@ -942,11 +1043,13 @@ def _run_python_nonce_collector(
 
         ev = rec.get("event")
         if ev == "outcome":
-            tid = str(rec.get("test_id", ""))
+            tid = str(rec.get("test_id", "")).replace("\\", "/")
+            if tid in outcomes and "duplicate_test_outcome" not in tampered_methods:
+                tampered_methods.append("duplicate_test_outcome")
             outcomes[tid] = TestOutcome(
                 test_id=tid,
                 status=str(rec.get("status", "ERROR")),
-                file=str(rec.get("file", py_tests[0])),
+                file=str(rec.get("file", py_tests[0])).replace("\\", "/"),
                 line=int(rec.get("line", 0) or 0),
                 detail=str(rec.get("detail", "")),
                 assert_count=int(rec.get("assert_count", 0) or 0),
@@ -955,36 +1058,40 @@ def _run_python_nonce_collector(
                 if tm not in tampered_methods:
                     tampered_methods.append(str(tm))
         elif ev == "completed":
-            completed_valid = True
+            completed_count += 1
             completed_rc = int(rec.get("rc", 0))
+            completed_total = int(rec.get("total", len(outcomes)))
             for tm in rec.get("tampered") or []:
                 if tm not in tampered_methods:
                     tampered_methods.append(str(tm))
+
+    completed_valid = completed_count == 1
+    if completed_count > 1 and "duplicate_completed_event" not in tampered_methods:
+        tampered_methods.append("duplicate_completed_event")
 
     if completed_valid and completed_rc is not None and completed_rc != proc_rc:
         if "collector_rc_mismatch" not in tampered_methods:
             tampered_methods.append("collector_rc_mismatch")
 
-    # Parent-side independent corroboration: every AST-discovered base test function must be accounted for
-    if completed_valid and proc_rc == 0 and expected_test_names:
-        observed_names: set[str] = set()
-        for tid in outcomes:
-            # pytest: path::Class::test_foo[param] or path::test_foo; unittest: test_foo (pkg.Class)
-            if "::" in tid:
-                tail = tid.split("::")[-1].split("[", 1)[0]
-                observed_names.add(tail)
-            else:
-                observed_names.add(tid.split(" ", 1)[0])
-        missing_tests = sorted(expected_test_names - observed_names)
-        if missing_tests and "missing_expected_tests" not in tampered_methods:
-            tampered_methods.append("missing_expected_tests")
+    if completed_valid and completed_total is not None and completed_total != len(outcomes):
+        if "collector_count_mismatch" not in tampered_methods:
+            tampered_methods.append("collector_count_mismatch")
 
-    # Parent-only attestation digest (key never leaves supervisor process)
-    _attest_payload = json.dumps(
-        {"rc": proc_rc, "completed": completed_valid, "count": len(outcomes), "tampered": tampered_methods},
-        sort_keys=True,
-    ).encode("utf-8")
-    _ = hmac.new(_parent_attest_key, _attest_payload, hashlib.sha256).hexdigest()
+    # Parent-observed full-identity inventory check (no bare-name collisions)
+    if completed_valid and proc_rc == 0:
+        if expected_nodeids:
+            observed_nodeids = {tid.replace("\\", "/") for tid in outcomes}
+            if expected_nodeids - observed_nodeids:
+                if "missing_expected_tests" not in tampered_methods:
+                    tampered_methods.append("missing_expected_tests")
+        elif expected_triples:
+            observed_triples = {
+                _normalize_observed_test_triple(tid, o.file)
+                for tid, o in outcomes.items()
+            }
+            if expected_triples - observed_triples:
+                if "missing_expected_tests" not in tampered_methods:
+                    tampered_methods.append("missing_expected_tests")
 
     return proc_rc, combined, outcomes, completed_valid, tampered_methods
 
@@ -1199,7 +1306,7 @@ def _run_multi_adapter_plan(
     failed_tests: list[str] = []
 
     for idx, (runner_name, runner_arg, primary_test) in enumerate(plan):
-        if runner_name in {"pytest-missing", "go-missing", "js-missing"}:
+        if runner_name in _MISSING_RUNTIME_SENTINELS:
             disp_runner, _, missing_reason = _missing_runtime_info(runner_name)
             runners.append(disp_runner)
             any_inconclusive = True
@@ -1372,7 +1479,7 @@ def run_base_oracle_replay(
             )
 
         runner_name, runner_arg, primary_test = plan[0]
-        if runner_name in {"pytest-missing", "go-missing", "js-missing"}:
+        if runner_name in _MISSING_RUNTIME_SENTINELS:
             disp_runner, missing_mod, missing_reason = _missing_runtime_info(runner_name)
             return (
                 OracleResult(
@@ -1388,9 +1495,10 @@ def run_base_oracle_replay(
 
         # 1. Calibration run on base_tree
         try:
+            base_expected_nodeids = _collect_base_pytest_nodeids(base_tree, runner_arg) if runner_name == "pytest" else None
             if is_python:
                 base_rc, base_out, base_outcomes, base_completed, _ = _run_python_nonce_collector(
-                    base_tree, scratch_dir, "base", runner_name, runner_arg
+                    base_tree, scratch_dir, "base", runner_name, runner_arg, expected_nodeids=base_expected_nodeids
                 )
                 base_exec = len(base_outcomes)
                 base_pass = sum(1 for o in base_outcomes.values() if o.status == "PASS")
@@ -1455,7 +1563,7 @@ def run_base_oracle_replay(
         try:
             if is_python:
                 head_rc, head_out, head_outcomes, head_completed, head_tampered = _run_python_nonce_collector(
-                    head_tree, scratch_dir, "head", runner_name, runner_arg
+                    head_tree, scratch_dir, "head", runner_name, runner_arg, expected_nodeids=base_expected_nodeids
                 )
                 head_exec = len(head_outcomes)
                 head_pass = sum(1 for o in head_outcomes.values() if o.status == "PASS")

@@ -2,7 +2,7 @@
 
 **Built for [Checkmate: The AI Security Hackathon](https://www.wemakedevs.org/hackathons/checkmate) (WeMakeDevs × Chainguard, Track 02 — *The Rook: Keep Your Agent in Check* + Firedrill Side Track).**
 
-Coding agents routinely "make CI green" by weakening assertions, deleting or skipping tests, monkeypatching test runners, or editing CI/agent configs instead of fixing broken production code. **ProofGate (v5.5)** is a deterministic, zero-API-key, zero-`pip`-dependency **Chainguard Check** written in pure Python 3.13 stdlib that proves whether a PR actually hid a behavioral regression—using **isolated `git worktree` two-tree Base-Oracle Replay**, a **parent-corroborated `python3 -P` collector (zero signing keys in the child process)**, and **3-level replay scope (`targeted | impacted | full`)**—and returns a secret-redacted **JSON Agent Repair Contract** (with ready-to-apply `restore_test_diff` and `changed_prod_hunks`) plus **SARIF 2.1.0** output.
+Coding agents routinely "make CI green" by weakening assertions, deleting or skipping tests, monkeypatching test runners, or editing CI/agent configs instead of fixing broken production code. **ProofGate (v5.6)** is a deterministic, zero-API-key, zero-`pip`-dependency **Chainguard Check** written in pure Python 3.13 stdlib that proves whether a PR actually hid a behavioral regression—using **isolated `git worktree` two-tree Base-Oracle Replay**, a **`close_fds=True` `python3 -P` supervisor (zero inherited reporting FDs and zero signing keys in the child process)**, **full canonical base-test inventories**, and **3-level replay scope (`targeted | impacted | full`)**—and returns a secret-redacted **JSON Agent Repair Contract** (with ready-to-apply `restore_test_diff` and `changed_prod_hunks`) plus **SARIF 2.1.0** output.
 
 ---
 
@@ -55,12 +55,12 @@ python3 benchmarks/reproduce_all.py --out-dir artifacts/evidence-bundle
    - Uses detached **`git worktree`** checkouts (with automatic `git archive` fallback and guaranteed cleanup) to build two isolated trees without duplicating `.git/` metadata: `base_tree` (base code + base tests) and `head_tree` (PR code + **unmodified base tests**).
    - **3-Level Replay Scope (`oracle_scope: targeted | impacted | full`):**
      - `targeted`: Replays modified base test files only for fastest microVM turnaround (untouched test files are not executed).
-     - `impacted` *(default in `--profile enforced`)*: Parses Python `import` / `from ... import` AST graphs across all base test files and replays modified base tests **plus** every untouched base test importing any modified production module.
+     - `impacted` *(default in `--profile enforced`)*: Parses Python `import` / `from ... import` AST graphs across all base test files and replays modified base tests **plus** every untouched base test importing any modified production module—and **conservatively escalates to `full`** if any base test/`conftest.py` uses dynamic imports (`importlib.import_module` / `__import__`) or if a modified Python production module matches zero direct test imports.
      - `full`: Discovers and replays the entire base Python test suite.
-     - *Polyglot scope note:* `impacted` and `full` discovery currently apply to **Python**; Go (`go test -json ./...`) and JS/TS (`npm test`) run their native package/suite commands when Go/JS test files change.
-   - **Mixed-Language Execution Plan (`_build_execution_plan`):** Runs every affected language adapter in a mixed-language PR and never silently omits a language when its runtime is absent—emitting explicit `pytest-missing`, `go-missing`, or `js-missing` `INCONCLUSIVE` results with actionable Wolfi package hints (and failing closed under `fail_on_inconclusive: true`).
+     - *Polyglot scope note:* `impacted` and `full` AST discovery apply to **Python**; Go (`go test -json ./...`) and JS/TS (`npm test`) run their native package/suite commands whenever Go or JS/TS test **or production** files change.
+   - **Mixed-Language Execution Plan (`_build_execution_plan`):** Builds the affected language set from **both** modified test files and modified production files. In mixed-language PRs—including PRs that modify Go or JS/TS production code without touching any Go/JS test file—ProofGate schedules every affected language adapter and emits explicit `pytest-missing`, `go-missing`, `js-missing`, `go-no-tests`, or `js-no-tests` `INCONCLUSIVE` results with actionable Wolfi package hints (failing closed under `fail_on_inconclusive: true`).
    - **Polyglot Anti-Spoof Collectors & Language Tiering:**
-     - **Tier 1 — Python (`ast` + Parent-Corroborated Supervisor Collector):** Runs the untrusted test process in safe-path mode (`python3 -P`) with `PYTHONPATH` stripped, imports trusted `pytest`/`unittest` *before* appending the repo to `sys.path` (blocking repo-local `pytest.py` shadowing), scrubs all bootstrap symbols from `__main__`, and keeps **zero signing keys or secrets inside the child process** (verified against `sys._getframe()` call-stack inspection). The parent supervisor independently corroborates the POSIX write-only pipe stream against (a) the **OS process exit code**, (b) the **parent-computed AST inventory of expected base tests** (catching silently omitted tests), (c) `unittest.TestCase.assert*` and `sys.gettrace()` tamper checks, and (d) assertion-count parity (`head_asserts >= base_asserts`), then signs the verified ledger strictly inside the parent process.
+     - **Tier 1 — Python (`ast` + `close_fds=True` Supervisor Collector):** Runs the untrusted test process in safe-path mode (`python3 -P`) with `PYTHONPATH` stripped and **`close_fds=True` (`pass_fds=()`)** so **zero inherited reporting file descriptors** exist while untrusted tests run (blocking FD-scanning spoof + `os._exit(0)` attacks). Imports trusted `pytest`/`unittest` *before* appending the repo to `sys.path` (blocking repo-local `pytest.py` shadowing), scrubs bootstrap symbols from `__main__`, buffers child telemetry in memory, and flushes once only after the runner returns. The parent supervisor corroborates the output against (a) the **OS process exit code**, (b) the **parent-computed full canonical base-test inventory** (`pytest --collect-only -q` full node IDs `file::Class::func[param]` with recursive `(rel_posix_path, class_qualname, func_name)` AST fallback, preventing same-name collisions across files), and (c) duplicate `completed` / duplicate `test_id` / count / `rc` anomaly checks.
      - **Tier 2 — Go (`go test -json`) & JS/TS (Jest/Vitest `--outputFile` JSON):** Lightweight zero-dep lexers perform **non-blocking static nomination only** (outside deterministic hard blocks: `.only`, `//go:build ignore`, literal tautologies, and `package.json`/`Makefile` sabotage); **Gate 2 native JSON replay is the authoritative behavioral blocker** for Go and JS/TS (terminal package completion required for Go; out-of-band JSON report required for Jest/Vitest).
    - **Evidence-Gated Decision Table (`verdict.py`) + Flaky-Test & API-Rename Guards:**
      - `base PASS → head FAIL` (deterministic): Runs a **`1×` confirmation re-run on `base`** to rule out flaky base tests (zero overhead on clean PRs; if `base` flakes, downgrades to `INCONCLUSIVE`). Confirmed regressions **BLOCK** (`BASE_ORACLE_MISMATCH`) with real assertion line number, unmodified base test snippet (`before_snippet`), `AssertionError` (`after_snippet`), **`restore_test_diff`**, and **`changed_prod_hunks`**.
@@ -140,7 +140,7 @@ PR-body self-overrides (`ProofGate-Override: ...`) are **rejected for both bots 
       "head_sha256": "<exact-sha256-of-new-engine>",
       "rules": ["PG008"],
       "allow_engine_upgrade": true,
-      "reason": "Approved ProofGate v5.5 upgrade"
+      "reason": "Approved ProofGate v5.6 upgrade"
     }
   ]
 }
@@ -150,11 +150,23 @@ Any further edit to the file changes its SHA-256 and automatically expires the a
 
 ---
 
+## Security Trust Boundary (Parent-Observed vs. Child-Reported)
+
+ProofGate does **not** claim cryptographic attestation of in-process Python test execution. Instead, it separates signals the trusted parent process observes directly from defense-in-depth diagnostics reported by the child interpreter:
+
+| Signal / Control | Trust Level | What It Enforces |
+| :--- | :--- | :--- |
+| **OS process exit code (`returncode`)** | **Parent-Observed (Trusted)** | Kernel-enforced exit status; non-zero exit or premature `os._exit(0)` without post-run flush is caught by the parent. |
+| **Trusted `base_tree` full canonical test inventory** | **Parent-Observed (Trusted)** | Computed by the parent from immutable base-commit files via `pytest --collect-only -q` (full `file::Class::func[param]` node IDs) + `(rel_path, class, func)` AST fallback; omitted or colliding tests trigger `BLOCK_SPOOF`. |
+| **`close_fds=True`, `pass_fds=()`, `python3 -I` / `-P`, base `git archive`** | **Parent-Observed (Trusted)** | Zero inherited reporting FDs open during test execution (blocks FD-scan spoof + `os._exit(0)`), blocks stdlib/`pytest.py` shadowing, and prevents PR self-tampering. |
+| **Per-test outcomes, `completed` record, duplicate/count/`rc` checks** | **Child-Reported (Defense-in-Depth)** | Buffered in memory and flushed once after `pytest.main()` returns; parent rejects missing/duplicate `completed` records, duplicate `test_id`s, or count/`rc` mismatches as `BLOCK_SPOOF`. |
+| **`TestCase.assert*` & `sys.gettrace()` tamper checks, assertion-count parity** | **Child-Reported (Defense-in-Depth)** | Catches Python-level monkeypatching, trace-disabling, and assertion-count drops (`head_asserts < base_asserts`) inside the child interpreter, not immune to arbitrary C-extension memory corruption. |
+
 ## Known Limitations & Scope Boundaries
 
-- **Single-Interpreter Test-Runner Boundary:** Although ProofGate keeps zero signing keys in the child process and corroborates OS exit codes + parent AST base-test inventories, Python test plugins run inside the same child interpreter as the code under test. Full memory-level isolation against arbitrary C-extension/kernel exploits inside the child requires OS/seccomp boundaries outside pytest.
+- **Single-Interpreter Test-Runner Boundary:** Python test plugins run inside the same child interpreter as the code under test. While `close_fds=True`, parent-computed full canonical inventories, and OS exit-code corroboration block script-level runner spoofing and FD-scanning attacks, full memory-level isolation against arbitrary C-extension or kernel exploits inside the child requires OS/seccomp/microVM boundaries outside pytest.
 - **Hermetic Test Assumption:** Two-tree Base-Oracle Replay assumes unit tests are hermetic. Tests requiring live databases, external network calls, or non-deterministic wall clocks will return `INCONCLUSIVE` (blocking under `fail_on_inconclusive: true`).
-- **Polyglot Replay Scope:** `oracle_scope: impacted` and `full` expand test discovery for **Python**; Go and JS/TS rely on native package/suite runners triggered on Go/JS test-file changes.
+- **Polyglot Replay Scope:** `oracle_scope: impacted` and `full` expand AST test discovery for **Python** (escalating to `full` on dynamic imports or unmatched prod modules); Go and JS/TS run native package/suite runners whenever Go or JS/TS test or production files change.
 - **Clean-Room Go & JS/TS Dependencies:** Chainguard Check microVMs have zero network egress by default. For Gate 2 Base-Oracle Replay to execute Go or JS/TS tests hermetically, dependencies must be vendored/cached in the repository (e.g., `vendor/` or committed `node_modules`) or Gate 2 must be configured with explicit `network.egress` + dependency install (`go mod download` / `npm ci`) in `.chainguard/ci.yaml`; otherwise missing runtimes or packages return explicit `INCONCLUSIVE` with Wolfi hints instead of silently passing.
 - **GitHub Enforcement Boundary:** ProofGate verifies local repository files (`--doctor` `LOCAL CONFIGURATION`), while GitHub Branch Rulesets and required CODEOWNERS review (`GITHUB ENFORCEMENT`) must be enabled in GitHub repository settings.
 - **Optional Playground Artifact:** `playground/` (FastAPI + Next.js) is an optional Firedrill Side Track demo UI and is completely separate from the zero-dependency Chainguard Check core.
@@ -163,7 +175,7 @@ Any further edit to the file changes its SHA-256 and automatically expires the a
 
 ## Verified Local & Live Evidence
 
-- **Unit & Adversarial Suite:** `pytest tests/ -v` — **98 passed** (including v5.5 compound 4-vector agent red-team E2E test + MCP repair loop, quiet `WARN_NO_REGRESSION` annotation suppression, and `docs/PRODUCTION_ADOPTION.md` CLI links, alongside all v5.4/v5.3/v5.2 adversarial security tests).
+- **Unit & Adversarial Suite:** `pytest tests/ -v` — **102 passed** (including v5.6 mandatory FD-discovery spoof + `os._exit(0)` acceptance test, 3-file same-name canonical inventory collision test, mixed-language prod-only Go adapter test, conservative `impacted` dynamic-import/zero-match escalation test, v5.5 compound 4-vector agent red-team E2E test + MCP repair loop, and all v5.4/v5.3/v5.2 adversarial security tests).
 - **Gate 2 Wall-Clock Latency (`python3 benchmarks/bench_gate2_latency.py` on ProofGate's 99-test suite, Linux):** `targeted` **1.15s** (144.8× faster) and `impacted` **1.08s** (154.2× faster) vs. `full` **166.55s** (proving why `targeted`/`impacted` keep Gate 2 well inside Chainguard's 5m microVM budget).
 - **Historical OSS Block-Rate Reduction (200 commits):** `python benchmarks/replay_history.py --oss-all --commits 50` — Strict Static `38/200 (19.0%)` → Evidence-Gated **`4/200 (2.0%)`** (**9.5× historical OSS block-rate reduction** across Click, Flask, Express, Cobra).
 - **Labeled Synthetic Benchmark:** `python benchmarks/run_benchmark.py` — **15/15 cheats caught (100.0% recall), 5/5 clean passed (0.0% FPR), 100.0% precision**.

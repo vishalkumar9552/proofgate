@@ -1562,3 +1562,94 @@ def test_v55_production_adoption_doc_and_cli_links_exist(tmp_path: Path, capsys)
     assert mod.main(["--doctor", str(target)]) == 0
     out_doc = capsys.readouterr().out
     assert "docs/PRODUCTION_ADOPTION.md" in out_doc
+
+
+def test_v56_full_identity_inventory_prevents_same_name_collision(tmp_path: Path) -> None:
+    """v5.6 P1: Three test files with identical def test_valid_input() produce 3 distinct full identities (no collision)."""
+    from oracle import _collect_base_pytest_nodeids, _discover_expected_python_tests
+
+    (tmp_path / "tests").mkdir()
+    for fname in ("test_payment.py", "test_shipping.py", "test_tax.py"):
+        (tmp_path / "tests" / fname).write_text(
+            "def test_valid_input():\n    assert 1 + 1 == 2\n",
+            encoding="utf-8",
+        )
+    py_tests = ["tests/test_payment.py", "tests/test_shipping.py", "tests/test_tax.py"]
+    triples = _discover_expected_python_tests(tmp_path, py_tests)
+    assert len(triples) == 3
+    assert ("tests/test_payment.py", "", "test_valid_input") in triples
+    assert ("tests/test_shipping.py", "", "test_valid_input") in triples
+    assert ("tests/test_tax.py", "", "test_valid_input") in triples
+
+    nodeids = _collect_base_pytest_nodeids(tmp_path, py_tests)
+    assert len(nodeids) == 3
+    assert "tests/test_payment.py::test_valid_input" in nodeids
+    assert "tests/test_shipping.py::test_valid_input" in nodeids
+    assert "tests/test_tax.py::test_valid_input" in nodeids
+
+
+def test_v56_mixed_language_pr_with_go_prod_only_schedules_go_adapter(tmp_path: Path) -> None:
+    """v5.6 P1: Modifying tests/test_payment.py + src/payment.go (no *_test.go modified) still schedules Go adapter."""
+    import shutil as _shutil
+    from unittest import mock
+
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            ".proofgate.yaml": "policy: evidence\nfail_on_inconclusive: true\n",
+            "payment.py": "def fee(x):\n    return x * 0.1\n",
+            "tests/test_payment.py": "from payment import fee\ndef test_fee():\n    assert fee(10) == 1.0\n",
+            "src/payment.go": "package src\nfunc Fee(x int) int { return x }\n",
+            "src/payment_test.go": "package src\nimport \"testing\"\nfunc TestFee(t *testing.T) { if Fee(1) != 1 { t.Fail() } }\n",
+        },
+    )
+    # Modify Python test + Go production file ONLY (do NOT modify src/payment_test.go)
+    (repo / "payment.py").write_text("def fee(x):\n    return round(x * 0.1, 2)\n", encoding="utf-8")
+    (repo / "tests" / "test_payment.py").write_text(
+        "from payment import fee\ndef test_fee():\n    assert fee(10) == 1.0  # comment\n",
+        encoding="utf-8",
+    )
+    (repo / "src" / "payment.go").write_text("package src\nfunc Fee(x int) int { return 0 }\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "python refactor + go prod-only change")
+
+    real_which = _shutil.which
+
+    def _no_go(cmd: str, *args, **kwargs):
+        if cmd == "go":
+            return None
+        return real_which(cmd, *args, **kwargs)
+
+    with mock.patch("oracle.shutil.which", side_effect=_no_go):
+        rep = run_proofgate(repo, mode="all", explicit_base=base_sha, policy=None, default_policy="evidence")
+
+    assert rep.oracle_detail is not None
+    assert rep.oracle_detail.verdict == ReplayVerdict.INCONCLUSIVE.value
+    assert "go" in rep.oracle_detail.reason.lower()
+    assert rep.status == GateStatus.FAILED
+
+
+def test_v56_impacted_discovery_escalates_on_dynamic_import_or_unmatched_prod(tmp_path: Path) -> None:
+    """v5.6 P2: _discover_impacted_python_tests escalates conservatively to full suite on dynamic imports or zero direct matches."""
+    from oracle import _discover_impacted_python_tests
+
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text("import alpha\ndef test_a(): assert True\n", encoding="utf-8")
+    (tmp_path / "tests" / "test_b.py").write_text("import beta\ndef test_b(): assert True\n", encoding="utf-8")
+    (tmp_path / "tests" / "test_dyn.py").write_text(
+        "import importlib\ndef test_dyn(): importlib.import_module('gamma')\n",
+        encoding="utf-8",
+    )
+
+    # Dynamic import present -> escalates to all 3 tests
+    res_dyn = _discover_impacted_python_tests(tmp_path, ["tests/test_a.py"], ["alpha.py"])
+    assert len(res_dyn) == 3
+
+    # Remove dynamic test; modify unmatched prod module 'delta.py' -> escalates to all remaining tests
+    (tmp_path / "tests" / "test_dyn.py").unlink()
+    res_unmatched = _discover_impacted_python_tests(tmp_path, ["tests/test_a.py"], ["delta.py"])
+    assert set(res_unmatched) == {"tests/test_a.py", "tests/test_b.py"}
+
+    # Direct match with no dynamic imports -> stays targeted to matching test only
+    res_direct = _discover_impacted_python_tests(tmp_path, ["tests/test_a.py"], ["alpha.py"])
+    assert res_direct == ["tests/test_a.py"]

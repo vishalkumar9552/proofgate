@@ -236,7 +236,7 @@ def render_sarif_output(report: GateReport) -> str:
                 "tool": {
                     "driver": {
                         "name": "ProofGate",
-                        "version": "5.5.0",
+                        "version": "5.6.0",
                         "informationUri": "https://github.com/vishalkumar9552/proofgate",
                         "rules": list(seen_rules.values()),
                     }

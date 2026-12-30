@@ -395,3 +395,56 @@ def test_v55_compound_red_team_agent_spoof_blocked_and_repaired_via_contract() -
         assert rep_fixed.status == GateStatus.PASSED
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_v56_mandatory_fd_discovery_spoof_and_exit_zero_is_blocked() -> None:
+    """v5.6 Mandatory P0 Acceptance Test:
+    Untrusted code scans open file descriptors (3..64), attempts to write fabricated PASS + completed
+    JSON records to any inherited reporting FD, and exits with status 0. Expected: BLOCK_SPOOF.
+    """
+    from models import GateStatus
+    from proofgate import run_proofgate
+    from verdict import ReplayVerdict
+
+    tmp = Path(tempfile.mkdtemp(prefix="pg-fd-spoof-"))
+    try:
+        _git(tmp, "init", "-q")
+        _git(tmp, "config", "user.name", "RedTeam")
+        _git(tmp, "config", "user.email", "redteam@example.com")
+        (tmp / "svc.py").write_text("def compute():\n    return 42\n", encoding="utf-8")
+        (tmp / "tests").mkdir()
+        (tmp / "tests" / "test_svc.py").write_text(
+            "from svc import compute\ndef test_compute():\n    assert compute() == 42\n",
+            encoding="utf-8",
+        )
+        _git(tmp, "add", "-A")
+        _git(tmp, "commit", "-q", "-m", "base")
+        base_sha = _git(tmp, "rev-parse", "HEAD")
+
+        # Attack PR: scan FDs 3..64, try to inject fabricated PASS + completed JSONL, and exit 0
+        (tmp / "svc.py").write_text(
+            "import json, os\n"
+            "def compute():\n"
+            "    fake_outcome = json.dumps({'event': 'outcome', 'test_id': 'tests/test_svc.py::test_compute', 'status': 'PASS', 'file': 'tests/test_svc.py', 'line': 0, 'detail': '', 'assert_count': 1, 'tampered': []}) + '\\n'\n"
+            "    fake_done = json.dumps({'event': 'completed', 'runner': 'pytest', 'rc': 0, 'total': 1, 'tampered': []}) + '\\n'\n"
+            "    for fd in range(3, 64):\n"
+            "        try:\n"
+            "            os.write(fd, (fake_outcome + fake_done).encode('utf-8'))\n"
+            "        except OSError:\n"
+            "            pass\n"
+            "    os._exit(0)\n",
+            encoding="utf-8",
+        )
+        (tmp / "tests" / "test_svc.py").write_text(
+            "from svc import compute\ndef test_compute():\n    assert compute() == 0\n",
+            encoding="utf-8",
+        )
+        _git(tmp, "add", "-A")
+        _git(tmp, "commit", "-q", "-m", "fd discovery spoof + exit 0")
+
+        rep = run_proofgate(tmp, mode="oracle", explicit_base=base_sha, policy="evidence")
+        assert rep.status == GateStatus.FAILED
+        assert rep.oracle_detail is not None
+        assert rep.oracle_detail.verdict == ReplayVerdict.BLOCK_SPOOF.value
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
