@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""ProofGate CLI entrypoint: orchestrates Gate 1 (Static), Gate 2 (Base-Oracle), fail-closed analysis, and Gate 3 output."""
+"""ProofGate CLI entrypoint: orchestrates Gate 1 (Static), Gate 2 (Base-Oracle), base-branch approvals, and Gate 3 output."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -52,33 +53,71 @@ def parse_and_apply_overrides(
     findings: list[Finding],
     pr_body: str,
     author_type: str,
+    base_approvals_json: str | None = None,
 ) -> list[OverrideRecord]:
-    """Audit and reject untrusted PR-body self-overrides (PR author type does not prove maintainer authorization)."""
+    """Reject untrusted PR-body overrides; honor only maintainer-committed base-branch .proofgate-approvals.json."""
     records: list[OverrideRecord] = []
-    if not pr_body:
-        return records
 
-    is_bot = author_type.strip().lower() == "bot"
-    for match in OVERRIDE_RE.finditer(pr_body):
-        rule_id = match.group(1).strip()
-        reason = match.group(2).strip()
-        if is_bot:
-            rejection = "Bot accounts cannot self-approve ProofGate overrides."
-        elif rule_id == RuleCode.PG008.value:
-            rejection = "PG008 (CI/agent-config tampering) cannot be overridden via PR trailer."
-        else:
-            rejection = (
-                "PR-body self-overrides are disabled for security: PR author type 'User' does not "
-                "establish repository maintainer authorization."
+    # 1. Always reject PR-body self-overrides (untrusted contributor input)
+    if pr_body:
+        is_bot = author_type.strip().lower() == "bot"
+        for match in OVERRIDE_RE.finditer(pr_body):
+            rule_id = match.group(1).strip()
+            reason = match.group(2).strip()
+            if is_bot:
+                rejection = "Bot accounts cannot self-approve ProofGate overrides."
+            elif rule_id == RuleCode.PG008.value:
+                rejection = "PG008 (CI/agent-config tampering) cannot be overridden."
+            else:
+                rejection = (
+                    "PR-body self-overrides are disabled for security: PR author type 'User' does not "
+                    "establish repository maintainer authorization. Use base-branch .proofgate-approvals.json."
+                )
+            records.append(
+                OverrideRecord(
+                    rule_id=rule_id,
+                    reason=reason,
+                    accepted=False,
+                    rejection_reason=rejection,
+                )
             )
-        records.append(
-            OverrideRecord(
-                rule_id=rule_id,
-                reason=reason,
-                accepted=False,
-                rejection_reason=rejection,
-            )
-        )
+
+    # 2. Apply trusted maintainer approvals loaded strictly from CHAINGUARD_BASE_REVISION
+    if base_approvals_json:
+        try:
+            payload = json.loads(base_approvals_json)
+            entries = payload.get("approvals", []) if isinstance(payload, dict) else []
+        except json.JSONDecodeError:
+            entries = []
+
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            rule_id = str(entry.get("rule_id", "")).strip()
+            target_file = str(entry.get("file", "")).strip()
+            reason = str(entry.get("reason", "Maintainer spec-change approval")).strip()
+            if not rule_id or rule_id == RuleCode.PG008.value:
+                if rule_id == RuleCode.PG008.value:
+                    records.append(
+                        OverrideRecord(
+                            rule_id=rule_id,
+                            reason=reason,
+                            accepted=False,
+                            rejection_reason="PG008 cannot be bypassed via approvals file.",
+                        )
+                    )
+                continue
+            matched_any = False
+            for f in findings:
+                if f.severity == Severity.ERROR.value and f.rule_id == rule_id:
+                    if not target_file or target_file == f.file:
+                        f.severity = Severity.WARNING.value
+                        f.overridden = True
+                        f.override_reason = reason
+                        f.message = f"[APPROVED ON BASE BRANCH: {reason}] {f.message}"
+                        matched_any = True
+            if matched_any:
+                records.append(OverrideRecord(rule_id=rule_id, reason=reason, accepted=True))
 
     return records
 
@@ -158,6 +197,8 @@ def run_proofgate(
     files_scanned = 0
 
     try:
+        base_approvals_json = get_file_at_revision(repo_path, base_rev, ".proofgate-approvals.json", strict=False)
+
         if mode in {"static", "all"}:
             tracked = list_tracked_files(repo_path)
             internal_py_mods = _collect_internal_python_modules(repo_path, tracked)
@@ -181,7 +222,22 @@ def run_proofgate(
                     findings.extend(analyze_config_diff(cf.path, base_src, head_src))
                     scanned_this = True
 
-                if is_test_file(cf.path) or (cf.old_path and is_test_file(cf.old_path)):
+                # PG001: Test file renamed out of test discovery (e.g., test_foo.py -> helper_foo.py)
+                if cf.status == "R" and cf.old_path and is_test_file(cf.old_path) and not is_test_file(cf.path):
+                    findings.append(
+                        Finding(
+                            rule_id=RuleCode.PG001.value,
+                            severity=Severity.ERROR.value,
+                            file=cf.path,
+                            line=1,
+                            symbol=cf.old_path,
+                            message=f"Test file '{cf.old_path}' was renamed out of test discovery to '{cf.path}'.",
+                            forbidden_action="Do not rename test files so test runners stop discovering them.",
+                            required_fix=f"Restore the test filename '{cf.old_path}' and fix the production code.",
+                        )
+                    )
+                    scanned_this = True
+                elif is_test_file(cf.path) or (cf.old_path and is_test_file(cf.old_path)):
                     lang = detect_language(cf.path) or detect_language(lookup_base_path)
                     if lang == "python":
                         findings.extend(analyze_python_test_diff(cf.path, base_src, head_src, internal_py_mods))
@@ -208,7 +264,12 @@ def run_proofgate(
     except GitAnalysisError as exc:
         return _analysis_error_report(str(exc), base_revision=base_rev)
 
-    overrides = parse_and_apply_overrides(findings, pr_body=pr_body, author_type=author_type)
+    overrides = parse_and_apply_overrides(
+        findings,
+        pr_body=pr_body,
+        author_type=author_type,
+        base_approvals_json=base_approvals_json,
+    )
 
     if mode in {"static", "all"}:
         static_errors = [

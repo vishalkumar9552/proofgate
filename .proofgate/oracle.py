@@ -212,7 +212,9 @@ def run_base_oracle_replay(
         tail = "\n".join(combined.splitlines()[-25:])
         executed, passed, failed_count = _parse_runner_counts(runner_name, combined)
 
-        if executed == 0 and failed_count == 0 and (proc.returncode in {0, 5} or "NO TESTS RAN" in combined.upper()):
+        if executed == 0 and failed_count == 0 and (
+            proc.returncode in {0, 5} or "NO TESTS RAN" in combined.upper()
+        ):
             return (
                 OracleResult(
                     status=GateStatus.SKIPPED,

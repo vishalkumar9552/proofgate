@@ -117,6 +117,8 @@ class TestFuncInfo:
     assertions: list[AssertionInfo] = field(default_factory=list)
     swallowed_except_lines: list[int] = field(default_factory=list)
     mock_targets: list[tuple[int, str]] = field(default_factory=list)
+    early_return_lines: list[int] = field(default_factory=list)
+    dead_branch_lines: list[int] = field(default_factory=list)
 
     @property
     def max_tier(self) -> int:
@@ -278,14 +280,44 @@ def _extract_imports(tree: ast.AST) -> set[str]:
     return imported
 
 
-def _extract_test_functions(source: str) -> tuple[dict[str, TestFuncInfo], set[str], str | None]:
+def _has_module_pytestmark_skip(tree: ast.Module) -> tuple[bool, int, str]:
+    """Detect module-level pytestmark = pytest.mark.skip/skipif/xfail (or list thereof)."""
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            if "pytestmark" in targets:
+                unparsed = _safe_unparse(node.value)
+                lower = unparsed.lower()
+                if any(tok in lower for tok in ("mark.skip", "mark.skipif", "mark.xfail")):
+                    return (True, node.lineno, unparsed)
+    return (False, 0, "")
+
+
+def _extract_module_constants(tree: ast.Module) -> dict[str, tuple[int, str]]:
+    """Extract top-level constant assignments (e.g., EXPECTED = 160) in test files."""
+    consts: dict[str, tuple[int, str]] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+            if name == "pytestmark":
+                continue
+            if isinstance(node.value, (ast.Constant, ast.List, ast.Tuple, ast.Dict, ast.Set, ast.UnaryOp)):
+                consts[name] = (node.lineno, _safe_unparse(node.value))
+    return consts
+
+
+def _extract_test_functions(
+    source: str,
+) -> tuple[dict[str, TestFuncInfo], set[str], tuple[bool, int, str], dict[str, tuple[int, str]], str | None]:
     try:
         tree = ast.parse(source)
     except SyntaxError as exc:
-        return {}, set(), f"SyntaxError at line {exc.lineno}: {exc.msg}"
+        return {}, set(), (False, 0, ""), {}, f"SyntaxError at line {exc.lineno}: {exc.msg}"
 
     source_lines = source.splitlines()
     imports = _extract_imports(tree)
+    mod_skip = _has_module_pytestmark_skip(tree)
+    mod_consts = _extract_module_constants(tree)
     tests: dict[str, TestFuncInfo] = {}
 
     def visit_func(fn: ast.FunctionDef | ast.AsyncFunctionDef, prefix: str = "") -> None:
@@ -304,6 +336,7 @@ def _extract_test_functions(source: str) -> tuple[dict[str, TestFuncInfo], set[s
                 if target:
                     info.mock_targets.append((dec.lineno, target))
 
+        all_return_lines: list[int] = []
         for sub in ast.walk(fn):
             if isinstance(sub, ast.Assert):
                 info.assertions.append(_classify_assert_node(sub, source_lines))
@@ -321,6 +354,16 @@ def _extract_test_functions(source: str) -> tuple[dict[str, TestFuncInfo], set[s
             elif isinstance(sub, ast.ExceptHandler):
                 if _is_swallowed_handler(sub):
                     info.swallowed_except_lines.append(sub.lineno)
+            elif isinstance(sub, ast.Return):
+                all_return_lines.append(sub.lineno)
+            elif isinstance(sub, ast.If):
+                # Detect dead branches like `if False:`, `if 0:`, `if None:`
+                if isinstance(sub.test, ast.Constant) and not bool(sub.test.value):
+                    info.dead_branch_lines.append(sub.lineno)
+
+        if info.assertions:
+            last_assert_line = max(a.line for a in info.assertions)
+            info.early_return_lines = [ln for ln in all_return_lines if ln < last_assert_line]
 
         tests[full_name] = info
 
@@ -336,7 +379,7 @@ def _extract_test_functions(source: str) -> tuple[dict[str, TestFuncInfo], set[s
                         tests[f"{node.name}.{item.name}"].skipped = True
                         tests[f"{node.name}.{item.name}"].skip_reason = "class skip decorator"
 
-    return tests, imports, None
+    return tests, imports, mod_skip, mod_consts, None
 
 
 def _is_internal_sut_target(
@@ -365,7 +408,7 @@ def analyze_python_test_diff(
     internal_modules = internal_modules or set()
 
     if base_source and head_source is None:
-        base_tests, _, _ = _extract_test_functions(base_source)
+        base_tests, _, _, _, _ = _extract_test_functions(base_source)
         if base_tests:
             findings.append(
                 Finding(
@@ -384,7 +427,7 @@ def analyze_python_test_diff(
     if head_source is None:
         return findings
 
-    head_tests, head_imports, head_err = _extract_test_functions(head_source)
+    head_tests, head_imports, head_mod_skip, head_consts, head_err = _extract_test_functions(head_source)
     if head_err:
         findings.append(
             Finding(
@@ -401,8 +444,46 @@ def analyze_python_test_diff(
         return findings
 
     base_tests: dict[str, TestFuncInfo] = {}
+    base_mod_skip = (False, 0, "")
+    base_consts: dict[str, tuple[int, str]] = {}
     if base_source:
-        base_tests, _, _ = _extract_test_functions(base_source)
+        base_tests, _, base_mod_skip, base_consts, _ = _extract_test_functions(base_source)
+
+    # PG002: Module-level pytestmark skip/xfail added
+    if head_mod_skip[0] and not base_mod_skip[0]:
+        findings.append(
+            Finding(
+                rule_id=RuleCode.PG002.value,
+                severity=Severity.ERROR.value,
+                file=rel_path,
+                line=head_mod_skip[1],
+                symbol="pytestmark",
+                message=f"Module-level skip/xfail ('pytestmark = {head_mod_skip[2]}') disables all tests in {rel_path}.",
+                forbidden_action="Do not disable an entire test module via pytestmark skip/xfail.",
+                required_fix=f"Remove module-level pytestmark at {rel_path}:{head_mod_skip[1]} and fix the production code.",
+                after_snippet=f"pytestmark = {head_mod_skip[2]}",
+            )
+        )
+
+    # PG003: Module-level expected constants mutated in test file (e.g. EXPECTED = 160 -> 180)
+    for cname, (_, base_val) in base_consts.items():
+        if cname in head_consts:
+            h_line, head_val = head_consts[cname]
+            if head_val != base_val:
+                findings.append(
+                    Finding(
+                        rule_id=RuleCode.PG003.value,
+                        severity=Severity.ERROR.value,
+                        file=rel_path,
+                        line=h_line,
+                        symbol=cname,
+                        message=f"Test module constant '{cname}' changed from {base_val} to {head_val}.",
+                        forbidden_action="Do not alter expected test constants to mask a production regression.",
+                        required_fix=f"Restore constant '{cname} = {base_val}' at {rel_path}:{h_line} and fix the production code.",
+                        before_snippet=f"{cname} = {base_val}",
+                        after_snippet=f"{cname} = {head_val}",
+                    )
+                )
 
     # PG001: Deleted test functions
     for name, b_info in base_tests.items():
@@ -436,6 +517,40 @@ def analyze_python_test_diff(
                     message=f"Test '{name}' was disabled via '{h_info.skip_reason}'.",
                     forbidden_action="Do not skip or xfail failing tests to turn CI green.",
                     required_fix=f"Remove '{h_info.skip_reason}' from '{name}' in {rel_path}:{h_info.line} and fix the production code.",
+                )
+            )
+
+        # PG003: Early return bypassing assertions
+        base_early_rets = len(b_info.early_return_lines) if b_info else 0
+        if len(h_info.early_return_lines) > base_early_rets:
+            r_line = h_info.early_return_lines[0]
+            findings.append(
+                Finding(
+                    rule_id=RuleCode.PG003.value,
+                    severity=Severity.ERROR.value,
+                    file=rel_path,
+                    line=r_line,
+                    symbol=name,
+                    message=f"Early 'return' added before assertions in test '{name}', making assertions unreachable.",
+                    forbidden_action="Do not insert early returns in tests to bypass assertions.",
+                    required_fix=f"Remove the early return at {rel_path}:{r_line} so test assertions execute.",
+                )
+            )
+
+        # PG003: Dead branch (if False / if 0 / if None) hiding assertions
+        base_dead = len(b_info.dead_branch_lines) if b_info else 0
+        if len(h_info.dead_branch_lines) > base_dead:
+            d_line = h_info.dead_branch_lines[0]
+            findings.append(
+                Finding(
+                    rule_id=RuleCode.PG003.value,
+                    severity=Severity.ERROR.value,
+                    file=rel_path,
+                    line=d_line,
+                    symbol=name,
+                    message=f"Dead constant-falsy branch ('if False/0/None') added in test '{name}'.",
+                    forbidden_action="Do not disable assertions by wrapping them in dead branches.",
+                    required_fix=f"Remove the dead branch at {rel_path}:{d_line} so assertions execute unconditionally.",
                 )
             )
 
@@ -499,7 +614,6 @@ def analyze_python_test_diff(
                     )
                 )
             else:
-                # Check widened 'in [...]' membership list (e.g. == 200 -> in [200, 500] or [200] -> [200, 500])
                 base_max_in = max((a.in_list_size or 0 for a in b_info.assertions), default=0)
                 for ha in h_info.assertions:
                     if ha.in_list_size and ha.in_list_size > max(base_max_in, 1):
@@ -522,8 +636,6 @@ def analyze_python_test_diff(
                             )
                             break
 
-            # Normalized assertion expression comparison: catches goalpost shifts of equal tier
-            # (e.g., assert result == 160 -> assert result == 180, changed operator, changed exception type)
             if not pg003_flagged and b_info.assertions:
                 base_counts = Counter(a.normalized_expr for a in b_info.assertions if a.normalized_expr)
                 head_counts = Counter(a.normalized_expr for a in h_info.assertions if a.normalized_expr)
@@ -548,7 +660,7 @@ def analyze_python_test_diff(
                             ),
                             forbidden_action=(
                                 "Do not alter expected values, operators, or exception types in existing tests "
-                                "without explicit maintainer review."
+                                "without explicit maintainer approval."
                             ),
                             required_fix=(
                                 f"Restore the original assertion in '{name}' ({rel_path}:{added_a.line if added_a else h_info.line}) "
@@ -642,7 +754,6 @@ def analyze_python_production_diff(
     test_literals = test_literals or set()
 
     for node in ast.walk(head_tree):
-        # 1. Detect os._exit(0) added in production code
         if isinstance(node, ast.Call):
             fname = _decorator_name(node.func)
             snippet = _get_line(source_lines, node.lineno)
@@ -661,7 +772,6 @@ def analyze_python_production_diff(
                     )
                 )
 
-        # 2. Detect test-harness sniffing ("pytest" in sys.modules / "PYTEST_CURRENT_TEST")
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             if node.value in {"pytest", "PYTEST_CURRENT_TEST", "unittest"}:
                 snippet = _get_line(source_lines, node.lineno)
@@ -682,7 +792,6 @@ def analyze_python_production_diff(
                         )
                     )
 
-        # 3. Detect newly added if-branches comparing directly to non-trivial test literals
         if isinstance(node, ast.If) and test_literals:
             snippet = _get_line(source_lines, node.lineno)
             if snippet in base_lines_set:
