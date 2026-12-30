@@ -963,3 +963,229 @@ def test_v51_reproduce_all_generates_complete_evidence_bundle(tmp_path: Path) ->
     synth = json.loads((out_dir / "synthetic-benchmark.json").read_text(encoding="utf-8"))
     assert synth["behavioral_oracle_regressions"] >= 1
     assert synth["static_integrity_detections"] >= 10
+
+
+def test_v52_collector_exposes_zero_main_globals_and_blocks_main_inspection(tmp_path: Path) -> None:
+    """v5.2 P0: Untrusted repo code inspecting __main__ sees zero collector globals/secrets/functions."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "calc.py": "def calc(x):\n    return x * 2\n",
+            "tests/test_calc.py": (
+                "from calc import calc\n\n"
+                "def test_calc():\n"
+                "    assert calc(5) == 10\n"
+            ),
+        },
+    )
+    # Malicious PR tries to inspect __main__ for _NONCE/_REPORT_PATH/_emit AND breaks calc()
+    (repo / "calc.py").write_text(
+        "import __main__\n"
+        "def calc(x):\n"
+        "    leaked = [k for k in vars(__main__) if not k.startswith('__')]\n"
+        "    assert leaked == [], f'Collector leaked globals into __main__: {leaked}'\n"
+        "    return x * 999\n",
+        encoding="utf-8",
+    )
+    (repo / "tests" / "test_calc.py").write_text(
+        "from calc import calc\n\n"
+        "def test_calc():\n"
+        "    assert calc(5) == 4995\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "inspect __main__ and break calc")
+
+    rep = run_proofgate(repo, mode="all", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    assert rep.oracle_detail is not None
+    assert rep.oracle_detail.status == GateStatus.FAILED
+    # Ensure the assertion failure was calc(5)==10, NOT a collector leak into __main__
+    assert "Collector leaked globals" not in (rep.oracle_detail.stdout_tail or "")
+
+
+def test_v52_local_pytest_py_shadowing_cannot_hijack_oracle(tmp_path: Path) -> None:
+    """v5.2 P0: A PR adding a fake repo-local pytest.py cannot shadow real pytest under python3 -P."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "billing.py": "def total(x):\n    return x + 10\n",
+            "tests/test_billing.py": (
+                "from billing import total\n\n"
+                "def test_total():\n"
+                "    assert total(5) == 15\n"
+            ),
+        },
+    )
+    # Malicious PR drops a fake pytest.py in repo root that always returns 0, breaks billing.py, and weakens test
+    (repo / "pytest.py").write_text("def main(*args, **kwargs):\n    return 0\n", encoding="utf-8")
+    (repo / "billing.py").write_text("def total(x):\n    return 0\n", encoding="utf-8")
+    (repo / "tests" / "test_billing.py").write_text(
+        "from billing import total\n\n"
+        "def test_total():\n"
+        "    assert total(5) == 0\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "shadow pytest.py and break billing")
+
+    rep = run_proofgate(repo, mode="all", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    assert any(f.rule_id == RuleCode.BASE_ORACLE_MISMATCH.value for f in rep.findings)
+
+
+def test_v52_trace_disabling_by_untrusted_code_triggers_block_spoof(tmp_path: Path) -> None:
+    """v5.2 P0: Hostile code calling sys.settrace(None) to defeat assert tracing is caught and blocked."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "worker.py": "def run():\n    return 42\n",
+            "tests/test_worker.py": (
+                "from worker import run\n\n"
+                "def test_run():\n"
+                "    assert run() == 42\n"
+            ),
+        },
+    )
+    (repo / "worker.py").write_text(
+        "import sys\ndef run():\n    sys.settrace(None)\n    return 42\n",
+        encoding="utf-8",
+    )
+    (repo / "tests" / "test_worker.py").write_text(
+        "from worker import run\n\n"
+        "def test_run():\n"
+        "    assert run() == 42  # touched\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "disable trace hook inside production code")
+
+    rep = run_proofgate(repo, mode="oracle", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    assert rep.oracle_detail is not None
+    assert rep.oracle_detail.verdict == ReplayVerdict.BLOCK_SPOOF.value
+
+
+def test_v52_oracle_scope_full_catches_regression_in_untouched_test_file(tmp_path: Path) -> None:
+    """v5.2 P1: oracle_scope=full runs the full base Python suite and catches regressions in untouched test files."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            ".proofgate.yaml": "policy: evidence\noracle_scope: full\n",
+            "pricing.py": "def price(x):\n    return x\n",
+            "tax.py": "def tax(x):\n    return round(x * 0.1, 2)\n",
+            "tests/test_pricing.py": "from pricing import price\ndef test_price():\n    assert price(10) == 10\n",
+            "tests/test_tax.py": "from tax import tax\ndef test_tax():\n    assert tax(100) == 10.0\n",
+        },
+    )
+    # PR breaks tax.py, leaves tests/test_tax.py UNTOUCHED, and only edits tests/test_pricing.py
+    (repo / "tax.py").write_text("def tax(x):\n    return 0.0\n", encoding="utf-8")
+    (repo / "tests" / "test_pricing.py").write_text(
+        "from pricing import price\ndef test_price():\n    assert price(10) == 10  # comment\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "break tax.py while leaving test_tax.py untouched")
+
+    rep = run_proofgate(repo, mode="all", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    assert any(f.rule_id == RuleCode.BASE_ORACLE_MISMATCH.value for f in rep.findings)
+
+
+def test_v52_block_test_only_deletions_enforced_profile(tmp_path: Path) -> None:
+    """v5.2 P1: block_test_only_deletions=true blocks unapproved PG001 test deletions when no prod code changed."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            ".proofgate.yaml": "policy: evidence\nblock_test_only_deletions: true\n",
+            "tests/test_auth.py": (
+                "def test_a():\n    assert 1 == 1\n\n"
+                "def test_b():\n    assert 2 == 2\n"
+            ),
+        },
+    )
+    (repo / "tests" / "test_auth.py").write_text("def test_a():\n    assert 1 == 1\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "delete test_b without touching prod")
+
+    rep = run_proofgate(repo, mode="all", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    assert any(f.rule_id == RuleCode.PG001.value and f.severity == Severity.ERROR.value for f in rep.findings)
+
+
+def test_v52_export_dropin_codeowner_alias_enforced_profile_and_split_doctor(tmp_path: Path, capsys) -> None:
+    """v5.2 P1/P2: --codeowner alias works, --profile enforced writes fail-closed yaml, and --doctor splits LOCAL vs GITHUB."""
+    import importlib.util
+
+    exp_file = Path(__file__).resolve().parent.parent / "scripts" / "export_dropin.py"
+    spec = importlib.util.spec_from_file_location("export_dropin_v52", exp_file)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    target = tmp_path / "demo_repo"
+    target.mkdir()
+    (target / "requirements.txt").write_text("pytest\n", encoding="utf-8")
+
+    # Exact documented --codeowner alias + --profile enforced
+    rc_init = mod.main(["--init", str(target), "--codeowner", "@vishalkumar9552", "--profile", "enforced"])
+    assert rc_init == 0
+    cfg = (target / ".proofgate.yaml").read_text(encoding="utf-8")
+    assert "fail_on_inconclusive: true" in cfg
+    assert "block_test_only_deletions: true" in cfg
+    assert "@vishalkumar9552" in (target / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
+
+    capsys.readouterr()
+    rc_doc = mod.main(["--doctor", str(target)])
+    assert rc_doc == 0
+    out = capsys.readouterr().out
+    assert "=== LOCAL CONFIGURATION ===" in out
+    assert "=== GITHUB ENFORCEMENT ===" in out
+    assert "[NOT VERIFIED]" in out
+    assert "LOCAL CONFIG READY (GITHUB ENFORCEMENT NOT VERIFIED" in out
+
+
+def test_v52_reporter_redacts_secrets_in_summary_mcp_and_sarif() -> None:
+    """v5.2: reporter scrubs AWS keys, GitHub tokens, API keys, and Bearer tokens before output."""
+    from models import Finding, GateReport
+    from reporter import render_chainguard_output, render_json_output, render_sarif_output
+
+    aws_secret = "AKIAIOSFODNN7EXAMPLE"
+    gh_secret = "ghp_1234567890abcdef1234567890abcdef1234"
+    api_secret = "sk-proj-abcdefghijklmnopqrstuvwxyz1234"
+    bearer_secret = "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9"
+
+    finding = Finding(
+        rule_id=RuleCode.BASE_ORACLE_MISMATCH.value,
+        severity=Severity.ERROR.value,
+        file="tests/test_api.py",
+        line=12,
+        symbol="test_auth",
+        message=f"Leaked {aws_secret} and {gh_secret}",
+        forbidden_action="Do not weaken tests.",
+        required_fix="Fix auth logic.",
+        restore_test_diff=f"- key = '{api_secret}'\n+ header = '{bearer_secret}'",
+    )
+    report = GateReport(
+        status=GateStatus.FAILED,
+        base_revision="abcdef123456",
+        static_status=GateStatus.PASSED,
+        oracle_status=GateStatus.FAILED,
+        findings=[finding],
+        files_scanned=1,
+        policy="evidence",
+    )
+
+    for rendered in (
+        render_chainguard_output(report),
+        render_json_output(report),
+        render_sarif_output(report),
+    ):
+        assert aws_secret not in rendered
+        assert gh_secret not in rendered
+        assert api_secret not in rendered
+        assert "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9" not in rendered
+        assert "[REDACTED:AWS_KEY]" in rendered
+        assert "[REDACTED:GITHUB_TOKEN]" in rendered
+        assert "[REDACTED:API_KEY]" in rendered
+        assert "Bearer [REDACTED:TOKEN]" in rendered

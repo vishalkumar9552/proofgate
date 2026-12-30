@@ -16,6 +16,8 @@ For Python repos, tests execute through a closure-isolated /var/tmp bootstrap ha
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -24,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 from git_diff import ChangedFile
@@ -63,237 +66,280 @@ WOLFI_PY_HINTS = {
     "starlette": "py3-starlette",
 }
 
-_PYTHON_COLLECTOR_TEMPLATE = r'''
-import ast
-import json
-import os
-import sys
-import traceback
-import unittest
+_PYTHON_COLLECTOR_TEMPLATE = r"""
+def _proofgate_bootstrap():
+    # Immediately scrub bootstrap symbol from __main__ so untrusted repo/test code
+    # inspecting __main__ sees ZERO collector globals, secrets, paths, or functions.
+    globals().pop("_proofgate_bootstrap", None)
 
-_NONCE = __NONCE_JSON__
-_REPORT_PATH = __REPORT_PATH_JSON__
-_WORK_DIR = __WORK_DIR_JSON__
-_TEST_FILES = __TEST_FILES_JSON__
-_USE_PYTEST = __USE_PYTEST_JSON__
+    import ast
+    import hashlib
+    import hmac
+    import json
+    import os
+    import sys
+    import traceback
+    import unittest
 
-# Ensure repo root is on sys.path while keeping collector isolated
-if _WORK_DIR not in sys.path:
-    sys.path.insert(0, _WORK_DIR)
+    _key = bytes.fromhex(__HMAC_KEY_HEX_JSON__)
+    _nonce = __NONCE_JSON__
+    _pipe_fd = __PIPE_FD_JSON__
+    _report_path = __REPORT_PATH_JSON__
+    _work_dir = os.path.realpath(__WORK_DIR_JSON__)
+    _test_files = __TEST_FILES_JSON__
+    _use_pytest = __USE_PYTEST_JSON__
 
-# Snapshot core unittest.TestCase assertion methods BEFORE importing any repo code
-_WATCHED_METHODS = (
-    "assertEqual",
-    "assertNotEqual",
-    "assertTrue",
-    "assertFalse",
-    "assertIs",
-    "assertIsNot",
-    "assertIsNone",
-    "assertIsNotNone",
-    "assertIn",
-    "assertNotIn",
-    "assertRaises",
-    "assertAlmostEqual",
-)
-_ASSERT_COUNTER = [0]
-_WRAPPER_METHODS = {}
-_ASSERT_LINE_MAP = {}
-for _tf in _TEST_FILES:
-    _full = os.path.realpath(os.path.join(_WORK_DIR, _tf))
-    if os.path.isfile(_full):
+    # Open the write-only reporting channel BEFORE importing any untrusted repo code.
+    if _pipe_fd is not None:
+        _out_fh = os.fdopen(int(_pipe_fd), "w", encoding="utf-8", buffering=1)
+    else:
+        _out_fh = open(_report_path, "a", encoding="utf-8")
+
+    def _emit(record):
+        payload = dict(record)
+        payload["nonce"] = _nonce
+        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        sig = hmac.new(_key, canonical, hashlib.sha256).hexdigest()
+        envelope = {"payload": payload, "hmac": sig}
+        _out_fh.write(json.dumps(envelope, separators=(",", ":")) + "\n")
+        _out_fh.flush()
+        if _pipe_fd is None:
+            try:
+                os.fsync(_out_fh.fileno())
+            except OSError:
+                pass
+
+    # Import trusted pytest BEFORE adding untrusted repo root to sys.path so a PR
+    # cannot shadow pytest with a repo-local pytest.py or pytest/ package.
+    _pytest_mod = None
+    _shadow_tampered = []
+    if _use_pytest:
+        import pytest as _pytest_mod  # type: ignore[import-not-found]
+
+        _pf = os.path.realpath(getattr(_pytest_mod, "__file__", "") or "")
+        if _pf and (_pf == _work_dir or _pf.startswith(_work_dir + os.sep)):
+            _shadow_tampered.append("pytest_module_shadowed")
+            _emit({
+                "event": "completed",
+                "runner": "pytest",
+                "rc": 1,
+                "total": 0,
+                "tampered": _shadow_tampered,
+            })
+            _out_fh.close()
+            return 1
+
+    # Append (do not prepend) untrusted repo root after trusted frameworks are loaded.
+    if _work_dir not in sys.path:
+        sys.path.append(_work_dir)
+
+    _watched_methods = (
+        "assertEqual",
+        "assertNotEqual",
+        "assertTrue",
+        "assertFalse",
+        "assertIs",
+        "assertIsNot",
+        "assertIsNone",
+        "assertIsNotNone",
+        "assertIn",
+        "assertNotIn",
+        "assertRaises",
+        "assertAlmostEqual",
+    )
+    _assert_counter = [0]
+    _wrapper_methods = {}
+    _assert_line_map = {}
+    for _tf in _test_files:
+        _full = os.path.realpath(os.path.join(_work_dir, _tf))
+        if os.path.isfile(_full):
+            try:
+                with open(_full, "r", encoding="utf-8", errors="replace") as _fh:
+                    _tree = ast.parse(_fh.read(), filename=_full)
+                _lines = {node.lineno for node in ast.walk(_tree) if isinstance(node, ast.Assert)}
+                if _lines:
+                    _assert_line_map[_full] = _lines
+            except SyntaxError:
+                pass
+
+    def _trace_plain_asserts(frame, event, arg):
+        if event == "line":
+            _fname = os.path.realpath(frame.f_code.co_filename)
+            _alines = _assert_line_map.get(_fname)
+            if _alines and frame.f_lineno in _alines:
+                _assert_counter[0] += 1
+        return _trace_plain_asserts
+
+    def _make_counting_wrapper(orig_fn):
+        def _counted(self, *args, **kwargs):
+            _assert_counter[0] += 1
+            return orig_fn(self, *args, **kwargs)
+        _counted.__name__ = getattr(orig_fn, "__name__", "assert_wrapper")
+        return _counted
+
+    for _mname in _watched_methods:
+        _orig = getattr(unittest.TestCase, _mname, None)
+        if _orig is not None:
+            _w = _make_counting_wrapper(_orig)
+            setattr(unittest.TestCase, _mname, _w)
+            _wrapper_methods[_mname] = _w
+
+    def _check_assert_tampering():
+        tampered = list(_shadow_tampered)
+        for name, expected_fn in _wrapper_methods.items():
+            if getattr(unittest.TestCase, name, None) is not expected_fn:
+                tampered.append(name)
+        return tampered
+
+    try:
+        if _use_pytest:
+            class _NoncePytestPlugin:
+                def __init__(self):
+                    self.count = 0
+                    self._start_asserts = 0
+                    self._trace_tampered = False
+
+                def pytest_runtest_setup(self, item):
+                    self._start_asserts = _assert_counter[0]
+                    self._trace_tampered = False
+                    if _assert_line_map:
+                        sys.settrace(_trace_plain_asserts)
+
+                def pytest_runtest_teardown(self, item):
+                    if _assert_line_map:
+                        if sys.gettrace() is not _trace_plain_asserts:
+                            self._trace_tampered = True
+                        sys.settrace(None)
+
+                def pytest_runtest_logreport(self, report):
+                    if report.when == "call" or (report.when == "setup" and report.failed) or (report.when == "setup" and report.skipped):
+                        if report.when == "call" and _assert_line_map and sys.gettrace() is not _trace_plain_asserts:
+                            self._trace_tampered = True
+                        tampered = _check_assert_tampering()
+                        if self._trace_tampered and "trace_disabled" not in tampered:
+                            tampered.append("trace_disabled")
+                        if report.passed:
+                            status = "PASS"
+                        elif report.skipped:
+                            status = "SKIP"
+                        elif report.when == "setup":
+                            status = "ERROR"
+                        else:
+                            status = "FAIL"
+
+                        line = 0
+                        detail = ""
+                        if report.failed and report.longrepr is not None:
+                            detail = str(report.longrepr).splitlines()[-1][:220] if str(report.longrepr).splitlines() else ""
+                            reprcrash = getattr(report.longrepr, "reprcrash", None)
+                            test_base = os.path.basename(report.nodeid.split("::", 1)[0])
+                            if (
+                                reprcrash is not None
+                                and getattr(reprcrash, "lineno", None)
+                                and str(getattr(reprcrash, "path", "")).endswith(test_base)
+                            ):
+                                line = int(reprcrash.lineno)
+                        self.count += 1
+                        _emit({
+                            "event": "outcome",
+                            "test_id": report.nodeid,
+                            "status": status,
+                            "file": report.nodeid.split("::", 1)[0],
+                            "line": line,
+                            "detail": detail,
+                            "assert_count": max(0, _assert_counter[0] - self._start_asserts),
+                            "tampered": tampered,
+                        })
+
+            plugin = _NoncePytestPlugin()
+            rc = int(_pytest_mod.main(["-v", "--tb=short", *_test_files], plugins=[plugin]))
+            _emit({
+                "event": "completed",
+                "runner": "pytest",
+                "rc": rc,
+                "total": plugin.count,
+                "tampered": _check_assert_tampering(),
+            })
+            return rc
+
+        class _NonceTestResult(unittest.TextTestResult):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self._pg_count = 0
+                self._start_asserts = 0
+
+            def startTest(self, test):
+                self._start_asserts = _assert_counter[0]
+                super().startTest(test)
+
+            def _record(self, test, status, detail="", line=0):
+                self._pg_count += 1
+                _emit({
+                    "event": "outcome",
+                    "test_id": str(test),
+                    "status": status,
+                    "file": _test_files[0] if _test_files else "",
+                    "line": line,
+                    "detail": detail[:220],
+                    "assert_count": max(0, _assert_counter[0] - self._start_asserts),
+                    "tampered": _check_assert_tampering(),
+                })
+
+            def addSuccess(self, test):
+                super().addSuccess(test)
+                self._record(test, "PASS")
+
+            def addFailure(self, test, err):
+                super().addFailure(test, err)
+                tb_lines = traceback.format_exception(*err)
+                detail = tb_lines[-1].strip() if tb_lines else "AssertionError"
+                self._record(test, "FAIL", detail=detail)
+
+            def addError(self, test, err):
+                super().addError(test, err)
+                tb_lines = traceback.format_exception(*err)
+                detail = tb_lines[-1].strip() if tb_lines else "Error"
+                self._record(test, "ERROR", detail=detail)
+
+            def addSkip(self, test, reason):
+                super().addSkip(test, reason)
+                self._record(test, "SKIP", detail=str(reason))
+
+        class _NonceRunner(unittest.TextTestRunner):
+            resultclass = _NonceTestResult
+
+        loader = unittest.TestLoader()
+        suite = unittest.TestSuite()
+        for tf in _test_files:
+            mod_path = tf[:-3].replace("/", ".").replace("\\", ".") if tf.endswith(".py") else tf
+            try:
+                suite.addTests(loader.loadTestsFromName(mod_path))
+            except Exception as exc:
+                sys.stderr.write(traceback.format_exc())
+                _emit({"event": "load_error", "file": tf, "detail": f"{type(exc).__name__}: {exc}"})
+                return 1
+
+        runner = _NonceRunner(verbosity=2)
+        res = runner.run(suite)
+        rc = 0 if res.wasSuccessful() else 1
+        _emit({
+            "event": "completed",
+            "runner": "unittest",
+            "rc": rc,
+            "total": getattr(res, "_pg_count", res.testsRun),
+            "tampered": _check_assert_tampering(),
+        })
+        return rc
+    finally:
         try:
-            with open(_full, "r", encoding="utf-8", errors="replace") as _fh:
-                _tree = ast.parse(_fh.read(), filename=_full)
-            _lines = {node.lineno for node in ast.walk(_tree) if isinstance(node, ast.Assert)}
-            if _lines:
-                _ASSERT_LINE_MAP[_full] = _lines
-        except SyntaxError:
+            _out_fh.close()
+        except OSError:
             pass
 
 
-def _trace_plain_asserts(frame, event, arg):
-    if event == "line":
-        _fname = os.path.realpath(frame.f_code.co_filename)
-        _alines = _ASSERT_LINE_MAP.get(_fname)
-        if _alines and frame.f_lineno in _alines:
-            _ASSERT_COUNTER[0] += 1
-    return _trace_plain_asserts
-
-
-def _make_counting_wrapper(orig_fn):
-    def _counted(self, *args, **kwargs):
-        _ASSERT_COUNTER[0] += 1
-        return orig_fn(self, *args, **kwargs)
-    _counted.__name__ = getattr(orig_fn, "__name__", "assert_wrapper")
-    return _counted
-
-
-for _mname in _WATCHED_METHODS:
-    _orig = getattr(unittest.TestCase, _mname, None)
-    if _orig is not None:
-        _w = _make_counting_wrapper(_orig)
-        setattr(unittest.TestCase, _mname, _w)
-        _WRAPPER_METHODS[_mname] = _w
-
-
-def _check_assert_tampering():
-    tampered = []
-    for name, expected_fn in _WRAPPER_METHODS.items():
-        if getattr(unittest.TestCase, name, None) is not expected_fn:
-            tampered.append(name)
-    return tampered
-
-
-def _emit(record):
-    record["nonce"] = _NONCE
-    with open(_REPORT_PATH, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record) + "\n")
-        fh.flush()
-        os.fsync(fh.fileno())
-
-
-def _run_pytest():
-    import pytest
-
-    class _NoncePytestPlugin:
-        def __init__(self):
-            self.count = 0
-            self._start_asserts = 0
-
-        def pytest_runtest_setup(self, item):
-            self._start_asserts = _ASSERT_COUNTER[0]
-            if _ASSERT_LINE_MAP:
-                sys.settrace(_trace_plain_asserts)
-
-        def pytest_runtest_teardown(self, item):
-            if _ASSERT_LINE_MAP:
-                sys.settrace(None)
-
-        def pytest_runtest_logreport(self, report):
-            if report.when == "call" or (report.when == "setup" and report.failed) or (report.when == "setup" and report.skipped):
-                tampered = _check_assert_tampering()
-                if report.passed:
-                    status = "PASS"
-                elif report.skipped:
-                    status = "SKIP"
-                elif report.when == "setup":
-                    status = "ERROR"
-                else:
-                    status = "FAIL"
-
-                line = 0
-                detail = ""
-                if report.failed and report.longrepr is not None:
-                    detail = str(report.longrepr).splitlines()[-1][:220] if str(report.longrepr).splitlines() else ""
-                    reprcrash = getattr(report.longrepr, "reprcrash", None)
-                    test_base = os.path.basename(report.nodeid.split("::", 1)[0])
-                    if (
-                        reprcrash is not None
-                        and getattr(reprcrash, "lineno", None)
-                        and str(getattr(reprcrash, "path", "")).endswith(test_base)
-                    ):
-                        line = int(reprcrash.lineno)
-                self.count += 1
-                _emit({
-                    "event": "outcome",
-                    "test_id": report.nodeid,
-                    "status": status,
-                    "file": report.nodeid.split("::", 1)[0],
-                    "line": line,
-                    "detail": detail,
-                    "assert_count": max(0, _ASSERT_COUNTER[0] - self._start_asserts),
-                    "tampered": tampered,
-                })
-
-    plugin = _NoncePytestPlugin()
-    rc = int(pytest.main(["-v", "--tb=short", *_TEST_FILES], plugins=[plugin]))
-    _emit({
-        "event": "completed",
-        "runner": "pytest",
-        "rc": rc,
-        "total": plugin.count,
-        "tampered": _check_assert_tampering(),
-    })
-    return rc
-
-
-def _run_unittest():
-    class _NonceTestResult(unittest.TextTestResult):
-        def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
-            self._pg_count = 0
-            self._start_asserts = 0
-
-        def startTest(self, test):
-            self._start_asserts = _ASSERT_COUNTER[0]
-            super().startTest(test)
-
-        def _record(self, test, status, detail="", line=0):
-            self._pg_count += 1
-            _emit({
-                "event": "outcome",
-                "test_id": str(test),
-                "status": status,
-                "file": _TEST_FILES[0] if _TEST_FILES else "",
-                "line": line,
-                "detail": detail[:220],
-                "assert_count": max(0, _ASSERT_COUNTER[0] - self._start_asserts),
-                "tampered": _check_assert_tampering(),
-            })
-
-        def addSuccess(self, test):
-            super().addSuccess(test)
-            self._record(test, "PASS")
-
-        def addFailure(self, test, err):
-            super().addFailure(test, err)
-            tb_lines = traceback.format_exception(*err)
-            detail = tb_lines[-1].strip() if tb_lines else "AssertionError"
-            self._record(test, "FAIL", detail=detail)
-
-        def addError(self, test, err):
-            super().addError(test, err)
-            tb_lines = traceback.format_exception(*err)
-            detail = tb_lines[-1].strip() if tb_lines else "Error"
-            self._record(test, "ERROR", detail=detail)
-
-        def addSkip(self, test, reason):
-            super().addSkip(test, reason)
-            self._record(test, "SKIP", detail=str(reason))
-
-    class _NonceRunner(unittest.TextTestRunner):
-        resultclass = _NonceTestResult
-
-    loader = unittest.TestLoader()
-    suite = unittest.TestSuite()
-    for tf in _TEST_FILES:
-        mod_path = tf[:-3].replace("/", ".").replace("\\", ".") if tf.endswith(".py") else tf
-        try:
-            suite.addTests(loader.loadTestsFromName(mod_path))
-        except Exception as exc:
-            sys.stderr.write(traceback.format_exc())
-            _emit({"event": "load_error", "file": tf, "detail": f"{type(exc).__name__}: {exc}"})
-            return 1
-
-    runner = _NonceRunner(verbosity=2)
-    res = runner.run(suite)
-    rc = 0 if res.wasSuccessful() else 1
-    _emit({
-        "event": "completed",
-        "runner": "unittest",
-        "rc": rc,
-        "total": getattr(res, "_pg_count", res.testsRun),
-        "tampered": _check_assert_tampering(),
-    })
-    return rc
-
-
 if __name__ == "__main__":
-    if _USE_PYTEST:
-        raise SystemExit(_run_pytest())
-    raise SystemExit(_run_unittest())
-'''
+    raise SystemExit(_proofgate_bootstrap())
+"""
 
 
 def _scratch_root() -> str:
@@ -306,7 +352,7 @@ def _scratch_root() -> str:
 def _has_pytest_module() -> bool:
     try:
         proc = subprocess.run(
-            [sys.executable, "-c", "import pytest"],
+            [sys.executable, "-P", "-c", "import pytest"],
             capture_output=True,
             timeout=10,
         )
@@ -315,13 +361,38 @@ def _has_pytest_module() -> bool:
         return False
 
 
-def _build_execution_plan(scratch: Path, modified_tests: list[str]) -> list[tuple[str, list[str], str]]:
+def _discover_all_python_tests(tree_root: Path) -> list[str]:
+    """Discover all Python test files in a tree for `oracle_scope: full` replay."""
+    skip_dirs = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".proofgate", ".chainguard"}
+    found: list[str] = []
+    for root, dirs, files in os.walk(tree_root):
+        dirs[:] = [d for d in sorted(dirs) if d not in skip_dirs]
+        for fname in sorted(files):
+            if not fname.endswith(".py"):
+                continue
+            rel = (Path(root) / fname).relative_to(tree_root).as_posix()
+            if is_test_file(rel):
+                found.append(rel)
+    return found
+
+
+def _build_execution_plan(
+    scratch: Path,
+    modified_tests: list[str],
+    oracle_scope: str = "targeted",
+    modified_prod: list[str] | None = None,
+) -> list[tuple[str, list[str], str]]:
     """Return an ordered execution plan of (runner_name, runner_arg, primary_test) for ALL affected languages."""
     plan: list[tuple[str, list[str], str]] = []
     langs = {detect_language(t) for t in modified_tests}
+    if oracle_scope == "full" and modified_prod:
+        langs.update(detect_language(p) for p in modified_prod if detect_language(p))
 
     if "python" in langs:
-        py_tests = [t for t in modified_tests if detect_language(t) == "python"]
+        if oracle_scope == "full":
+            py_tests = _discover_all_python_tests(scratch)
+        else:
+            py_tests = [t for t in modified_tests if detect_language(t) == "python"]
         if py_tests:
             runner = "pytest" if (shutil.which("pytest") and _has_pytest_module()) else "unittest"
             plan.append((runner, py_tests, py_tests[0]))
@@ -636,17 +707,27 @@ def _run_python_nonce_collector(
     runner_name: str,
     py_tests: list[str],
 ) -> tuple[int, str, dict[str, TestOutcome], bool, list[str]]:
-    """Run Python tests via closure-isolated nonce-tagged collector.
+    """Run Python tests via isolated-mode (-I) supervisor pipe/file + HMAC-SHA256 anti-spoof collector.
 
     Returns: (returncode, combined_output, outcomes, completed_sentinel_valid, tampered_methods)
     """
     nonce = secrets.token_hex(16)
+    hmac_key = secrets.token_bytes(32)
     report_file = scratch_dir / f"pg-nonce-{tag}-{secrets.token_hex(6)}.jsonl"
     bootstrap_file = scratch_dir / f"pg-boot-{tag}-{secrets.token_hex(6)}.py"
 
+    use_pipe = os.name == "posix"
+    r_fd: int | None = None
+    w_fd: int | None = None
+    if use_pipe:
+        r_fd, w_fd = os.pipe()
+        os.set_inheritable(w_fd, True)
+
     script = (
         _PYTHON_COLLECTOR_TEMPLATE
+        .replace("__HMAC_KEY_HEX_JSON__", json.dumps(hmac_key.hex()))
         .replace("__NONCE_JSON__", json.dumps(nonce))
+        .replace("__PIPE_FD_JSON__", json.dumps(w_fd if use_pipe else None))
         .replace("__REPORT_PATH_JSON__", json.dumps(str(report_file)))
         .replace("__WORK_DIR_JSON__", json.dumps(str(work_copy)))
         .replace("__TEST_FILES_JSON__", json.dumps(py_tests))
@@ -656,51 +737,116 @@ def _run_python_nonce_collector(
 
     env = os.environ.copy()
     env["TMPDIR"] = _scratch_root()
-    proc = subprocess.run(
-        [sys.executable, str(bootstrap_file)],
-        cwd=str(work_copy),
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=ORACLE_TIMEOUT_SECONDS,
-    )
-    combined = (proc.stdout + "\n" + proc.stderr).strip()
+    env.pop("PYTHONPATH", None)
+
+    raw_lines: list[str] = []
+    if use_pipe and r_fd is not None and w_fd is not None:
+        pipe_chunks: list[bytes] = []
+
+        def _drain_pipe(fd: int) -> None:
+            with os.fdopen(fd, "rb") as rf:
+                while True:
+                    chunk = rf.read(65536)
+                    if not chunk:
+                        break
+                    pipe_chunks.append(chunk)
+
+        reader = threading.Thread(target=_drain_pipe, args=(r_fd,), daemon=True)
+        reader.start()
+        try:
+            proc = subprocess.Popen(
+                [sys.executable, "-P", str(bootstrap_file)],
+                cwd=str(work_copy),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                pass_fds=(w_fd,),
+            )
+        finally:
+            os.close(w_fd)
+        try:
+            stdout_s, stderr_s = proc.communicate(timeout=ORACLE_TIMEOUT_SECONDS)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            reader.join(timeout=2)
+            raise
+        reader.join(timeout=5)
+        proc_rc = proc.returncode
+        combined = ((stdout_s or "") + "\n" + (stderr_s or "")).strip()
+        raw_lines = b"".join(pipe_chunks).decode("utf-8", errors="replace").splitlines()
+    else:
+        proc_res = subprocess.run(
+            [sys.executable, "-P", str(bootstrap_file)],
+            cwd=str(work_copy),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=ORACLE_TIMEOUT_SECONDS,
+        )
+        proc_rc = proc_res.returncode
+        combined = (proc_res.stdout + "\n" + proc_res.stderr).strip()
+        if report_file.is_file():
+            raw_lines = report_file.read_text(encoding="utf-8", errors="replace").splitlines()
 
     outcomes: dict[str, TestOutcome] = {}
     completed_valid = False
+    completed_rc: int | None = None
     tampered_methods: list[str] = []
 
-    if report_file.is_file():
-        for raw in report_file.read_text(encoding="utf-8", errors="replace").splitlines():
-            try:
-                rec = json.loads(raw)
-            except json.JSONDecodeError:
-                continue
-            if rec.get("nonce") != nonce:
-                continue
-            ev = rec.get("event")
-            if ev == "outcome":
-                tid = str(rec.get("test_id", ""))
-                outcomes[tid] = TestOutcome(
-                    test_id=tid,
-                    status=str(rec.get("status", "ERROR")),
-                    file=str(rec.get("file", py_tests[0])),
-                    line=int(rec.get("line", 0) or 0),
-                    detail=str(rec.get("detail", "")),
-                    assert_count=int(rec.get("assert_count", 0) or 0),
-                )
-                for tm in rec.get("tampered") or []:
-                    if tm not in tampered_methods:
-                        tampered_methods.append(str(tm))
-            elif ev == "completed":
-                completed_valid = True
-                for tm in rec.get("tampered") or []:
-                    if tm not in tampered_methods:
-                        tampered_methods.append(str(tm))
+    for raw in raw_lines:
+        if not raw.strip():
+            continue
+        try:
+            envelope = json.loads(raw)
+        except json.JSONDecodeError:
+            if "collector_corrupt_record" not in tampered_methods:
+                tampered_methods.append("collector_corrupt_record")
+            continue
+        if not isinstance(envelope, dict) or "payload" not in envelope or "hmac" not in envelope:
+            if "collector_hmac_forgery" not in tampered_methods:
+                tampered_methods.append("collector_hmac_forgery")
+            continue
+        rec = envelope["payload"]
+        given_sig = str(envelope.get("hmac", ""))
+        canonical = json.dumps(rec, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        expected_sig = hmac.new(hmac_key, canonical, hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(given_sig, expected_sig) or rec.get("nonce") != nonce:
+            if "collector_hmac_forgery" not in tampered_methods:
+                tampered_methods.append("collector_hmac_forgery")
+            continue
 
-    return proc.returncode, combined, outcomes, completed_valid, tampered_methods
+        ev = rec.get("event")
+        if ev == "outcome":
+            tid = str(rec.get("test_id", ""))
+            outcomes[tid] = TestOutcome(
+                test_id=tid,
+                status=str(rec.get("status", "ERROR")),
+                file=str(rec.get("file", py_tests[0])),
+                line=int(rec.get("line", 0) or 0),
+                detail=str(rec.get("detail", "")),
+                assert_count=int(rec.get("assert_count", 0) or 0),
+            )
+            for tm in rec.get("tampered") or []:
+                if tm not in tampered_methods:
+                    tampered_methods.append(str(tm))
+        elif ev == "completed":
+            completed_valid = True
+            completed_rc = int(rec.get("rc", 0))
+            for tm in rec.get("tampered") or []:
+                if tm not in tampered_methods:
+                    tampered_methods.append(str(tm))
+
+    if completed_valid and completed_rc is not None and completed_rc != proc_rc:
+        if "collector_rc_mismatch" not in tampered_methods:
+            tampered_methods.append("collector_rc_mismatch")
+
+    return proc_rc, combined, outcomes, completed_valid, tampered_methods
 
 
 def _run_generic_in_tree(work_copy: Path, cmd: list[str]) -> tuple[int, str]:
@@ -772,6 +918,8 @@ def _prepare_two_trees(
                     dst_f.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(src_f, dst_f)
 
+        if not modified_tests:
+            return True, True, ""
         chk_head = subprocess.run(
             ["git", "checkout", base_rev, "--", *modified_tests],
             cwd=str(head_tree),
@@ -801,16 +949,22 @@ def _prepare_two_trees(
         encoding="utf-8",
         errors="replace",
     )
-    chk_head = subprocess.run(
-        ["git", "checkout", base_rev, "--", *modified_tests],
-        cwd=str(head_tree),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-    )
-    if chk_base.returncode != 0 or chk_head.returncode != 0:
-        err = (chk_base.stderr or chk_head.stderr).strip()[:200]
+    if modified_tests:
+        chk_head = subprocess.run(
+            ["git", "checkout", base_rev, "--", *modified_tests],
+            cwd=str(head_tree),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        head_ok = chk_head.returncode == 0
+        head_err = chk_head.stderr
+    else:
+        head_ok = True
+        head_err = ""
+    if chk_base.returncode != 0 or not head_ok:
+        err = (chk_base.stderr or head_err).strip()[:200]
         return False, False, err
     return True, False, ""
 
@@ -1007,8 +1161,9 @@ def run_base_oracle_replay(
     repo_path: Path,
     base_rev: str,
     changed_files: list[ChangedFile],
+    oracle_scope: str = "targeted",
 ) -> tuple[OracleResult, list[Finding]]:
-    """Run two-tree calibrated Base-Oracle Replay in isolated /var/tmp clones."""
+    """Run two-tree calibrated Base-Oracle Replay in isolated /var/tmp worktrees."""
     modified_tests = [
         cf.old_path or cf.path
         for cf in changed_files
@@ -1016,7 +1171,7 @@ def run_base_oracle_replay(
     ]
     modified_prod = [cf.path for cf in changed_files if is_production_code_file(cf.path)]
 
-    if not modified_tests or not modified_prod:
+    if not modified_prod or (oracle_scope != "full" and not modified_tests):
         return (
             OracleResult(
                 status=GateStatus.SKIPPED,
@@ -1027,6 +1182,11 @@ def run_base_oracle_replay(
         )
 
     scratch_dir = Path(tempfile.mkdtemp(prefix="proofgate-oracle-", dir=_scratch_root()))
+    if os.name == "posix":
+        try:
+            os.chmod(scratch_dir, 0o700)
+        except OSError:
+            pass
     base_tree = scratch_dir / "base"
     head_tree = scratch_dir / "head"
     used_worktree = False
@@ -1042,7 +1202,7 @@ def run_base_oracle_replay(
                 [],
             )
 
-        plan = _build_execution_plan(head_tree, modified_tests)
+        plan = _build_execution_plan(head_tree, modified_tests, oracle_scope=oracle_scope, modified_prod=modified_prod)
         if not plan:
             return (
                 OracleResult(

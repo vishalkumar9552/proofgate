@@ -193,15 +193,45 @@ def _ensure_codeowners(target_repo: Path, owner: str) -> Path:
     return co_path
 
 
-def init_repo_dropin(target_repo: Path, owner: str | None = None) -> dict[str, object]:
+def _write_profile_yaml(target_repo: Path, profile: str) -> Path:
+    cfg_path = target_repo / ".proofgate.yaml"
+    if profile == "enforced":
+        content = (
+            "# ProofGate Security-Enforced Profile (fail-closed)\n"
+            "policy: evidence\n"
+            "fail_on_inconclusive: true\n"
+            "block_test_only_deletions: true\n"
+            "oracle_scope: targeted\n"
+        )
+    else:
+        content = (
+            "# ProofGate Developer-Friendly Rollout Profile\n"
+            "policy: evidence\n"
+            "fail_on_inconclusive: false\n"
+            "block_test_only_deletions: false\n"
+            "oracle_scope: targeted\n"
+        )
+    if not cfg_path.is_file():
+        cfg_path.write_text(content, encoding="utf-8")
+    return cfg_path
+
+
+def init_repo_dropin(
+    target_repo: Path,
+    owner: str | None = None,
+    profile: str = "rollout",
+) -> dict[str, object]:
     """Initialize a target repository with single-folder `.chainguard/` + detected Wolfi packages."""
     packages = detect_wolfi_packages(target_repo)
     cg_dir = export_single_folder_dropin(target_repo / ".chainguard", packages=packages)
     codeowners_path = _ensure_codeowners(target_repo, owner) if owner else None
+    cfg_path = _write_profile_yaml(target_repo, profile)
     return {
         "chainguard_dir": str(cg_dir),
         "packages": packages,
         "codeowners": str(codeowners_path) if codeowners_path else "",
+        "profile": profile,
+        "proofgate_yaml": str(cfg_path),
     }
 
 
@@ -250,10 +280,19 @@ def check_install_health(target_repo: Path) -> dict[str, object]:
             else:
                 warnings.append(f"INSECURE CONFIG: .github/CODEOWNERS does not cover {required_path}")
 
+    github_unverified = [
+        "Branch protection enabled on default branch (verify in GitHub Settings -> Rulesets).",
+        "Require review from Code Owners enabled (verify in GitHub Settings -> Rulesets).",
+        "Required status checks include proofgate-static & proofgate-oracle.",
+        "Default branch deletion & force-push blocked.",
+    ]
     return {
         "healthy": len(warnings) == 0,
+        "local_ready": len(warnings) == 0,
+        "github_enforcement_verified": False,
         "passed": checks_passed,
         "warnings": warnings,
+        "github_unverified": github_unverified,
     }
 
 
@@ -263,25 +302,42 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--out", help="Destination path for the exported .chainguard directory.")
     group.add_argument("--init", help="Target repository root to initialize with auto-detected Wolfi packages.")
     group.add_argument("--doctor", help="Audit a repository for missing ProofGate trust-boundary protections.")
-    parser.add_argument("--owner", default=None, help="Optional GitHub @handle to add to .github/CODEOWNERS (used with --init).")
+    parser.add_argument(
+        "--owner",
+        "--codeowner",
+        dest="owner",
+        default=None,
+        help="Optional GitHub @handle to add to .github/CODEOWNERS (used with --init).",
+    )
+    parser.add_argument(
+        "--profile",
+        choices=["rollout", "enforced"],
+        default="rollout",
+        help="Policy profile written to .proofgate.yaml during --init ('rollout' or fail-closed 'enforced').",
+    )
     args = parser.parse_args(argv)
 
     if args.doctor:
         report = check_install_health(Path(args.doctor).resolve())
+        print("=== LOCAL CONFIGURATION ===")
         for ok_msg in report["passed"]:  # type: ignore[index]
-            print(f"[OK] {ok_msg}")
+            print(f"  [OK] {ok_msg}")
         for warn_msg in report["warnings"]:  # type: ignore[index]
-            print(f"[WARN] {warn_msg}")
-        if report["healthy"]:
-            print("ProofGate Doctor: HEALTHY (all local trust-boundary controls present; ensure GitHub Branch Ruleset requires proofgate-static & proofgate-oracle).")
+            print(f"  [WARN] {warn_msg}")
+        print("=== GITHUB ENFORCEMENT ===")
+        for gh_msg in report["github_unverified"]:  # type: ignore[index]
+            print(f"  [NOT VERIFIED] {gh_msg}")
+        if report["local_ready"]:
+            print("ProofGate Doctor: LOCAL CONFIG READY (GITHUB ENFORCEMENT NOT VERIFIED — confirm branch ruleset & CODEOWNERS enforcement in GitHub Settings).")
             return 0
-        print("ProofGate Doctor: INSECURE CONFIGURATION DETECTED (fix warnings above before relying on ProofGate as a security gate).")
+        print("ProofGate Doctor: INSECURE LOCAL CONFIGURATION DETECTED (fix warnings above before relying on ProofGate as a security gate).")
         return 1
 
     if args.init:
-        res = init_repo_dropin(Path(args.init).resolve(), owner=args.owner)
+        res = init_repo_dropin(Path(args.init).resolve(), owner=args.owner, profile=args.profile)
         print(f"Initialized ProofGate drop-in in: {res['chainguard_dir']}")
         print(f"Detected Wolfi packages: {', '.join(res['packages'])}")
+        print(f"Policy profile ({res['profile']}): {res['proofgate_yaml']}")
         if res["codeowners"]:
             print(f"Updated CODEOWNERS: {res['codeowners']}")
         return 0

@@ -3,11 +3,42 @@
 from __future__ import annotations
 
 import json
+import re
 
 from models import Finding, GateReport, GateStatus, Severity
 
 MAX_ANNOTATIONS = 30
 MAX_SUMMARY_BYTES = 46_000  # Stay safely under GitHub's ~53 KiB check summary cap
+
+_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"), "[REDACTED:PRIVATE_KEY]"),
+    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED:AWS_KEY]"),
+    (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}\b"), "[REDACTED:GITHUB_TOKEN]"),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"), "[REDACTED:GITHUB_PAT]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"), "[REDACTED:API_KEY]"),
+    (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-]{16,}\b"), "Bearer [REDACTED:TOKEN]"),
+    (re.compile(r"""(?i)\b(api_key|secret_key|password|passwd|access_token)\s*([=:])\s*(['"])[^'"\n]{6,}\3"""), r"\1\2\3[REDACTED]\3"),
+)
+
+
+def redact_secrets(text: str) -> str:
+    """Scrub common credential patterns before emitting summaries, MCP contracts, or SARIF."""
+    if not text:
+        return text
+    out = text
+    for pat, repl in _SECRET_PATTERNS:
+        out = pat.sub(repl, out)
+    return out
+
+
+def _redact_obj(obj: object) -> object:
+    if isinstance(obj, str):
+        return redact_secrets(obj)
+    if isinstance(obj, list):
+        return [_redact_obj(x) for x in obj]
+    if isinstance(obj, dict):
+        return {k: _redact_obj(v) for k, v in obj.items()}
+    return obj
 
 
 def _escape_annotation(msg: str) -> str:
@@ -75,7 +106,7 @@ def render_chainguard_output(report: GateReport) -> str:
             summary_lines.append(f"- `{ov.rule_id}` — **{state}**: {ov.reason}")
         summary_lines.append("")
 
-    contract_json = json.dumps(report.to_contract(), indent=2)
+    contract_json = json.dumps(_redact_obj(report.to_contract()), indent=2)
     summary_lines.extend(
         [
             "### Agent Repair Contract (MCP)",
@@ -87,7 +118,7 @@ def render_chainguard_output(report: GateReport) -> str:
 
     summary_body = "\n".join(summary_lines)
     if len(summary_body.encode("utf-8")) > MAX_SUMMARY_BYTES:
-        compact = report.to_contract()
+        compact = _redact_obj(report.to_contract())
         compact["findings"] = compact["findings"][:15]
         compact["truncated"] = True
         summary_body = "\n".join(
@@ -101,20 +132,20 @@ def render_chainguard_output(report: GateReport) -> str:
         )
 
     lines.append("::sandbox-summary::")
-    lines.append(summary_body)
+    lines.append(redact_secrets(summary_body))
     lines.append("::end-sandbox-summary::")
 
     for f in sorted_findings[:MAX_ANNOTATIONS]:
         level = f.severity if f.severity in {"error", "warning", "notice"} else "error"
         title = _escape_annotation(f"ProofGate [{f.rule_id}]")
-        body = _escape_annotation(f"{f.message} Fix: {f.required_fix}")
+        body = _escape_annotation(redact_secrets(f"{f.message} Fix: {f.required_fix}"))
         lines.append(f"::{level} file={f.file},line={f.line},title={title}::{body}")
 
     return "\n".join(lines) + "\n"
 
 
 def render_json_output(report: GateReport) -> str:
-    return json.dumps(report.to_contract(), indent=2) + "\n"
+    return json.dumps(_redact_obj(report.to_contract()), indent=2) + "\n"
 
 
 _SARIF_RULE_DESCRIPTIONS: dict[str, str] = {
@@ -185,7 +216,7 @@ def render_sarif_output(report: GateReport) -> str:
                 "tool": {
                     "driver": {
                         "name": "ProofGate",
-                        "version": "5.0.0",
+                        "version": "5.2.0",
                         "informationUri": "https://github.com/vishalkumar9552/proofgate",
                         "rules": list(seen_rules.values()),
                     }
@@ -200,4 +231,4 @@ def render_sarif_output(report: GateReport) -> str:
             }
         ],
     }
-    return json.dumps(sarif_doc, indent=2) + "\n"
+    return json.dumps(_redact_obj(sarif_doc), indent=2) + "\n"

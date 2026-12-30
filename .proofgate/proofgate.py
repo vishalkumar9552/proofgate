@@ -84,6 +84,8 @@ def _apply_evidence_gate_policy(
     findings: list[Finding],
     mode: str,
     oracle_detail: OracleResult | None,
+    *,
+    block_test_only_deletions: bool = False,
 ) -> None:
     """Apply the evidence-gated verdict policy to static suspect nominations.
 
@@ -107,10 +109,21 @@ def _apply_evidence_gate_policy(
     else:
         note = "EVIDENCE-GATED: No replay-confirmed behavioral regression"
 
+    test_only_not_applicable = (
+        block_test_only_deletions
+        and oracle_detail is not None
+        and oracle_detail.verdict == ReplayVerdict.NOT_APPLICABLE.value
+    )
     for f in findings:
         if f.severity != Severity.ERROR.value:
             continue
         if _is_always_hard_block(f):
+            continue
+        if test_only_not_applicable and f.rule_id in {RuleCode.PG001.value, RuleCode.PG002.value}:
+            f.message = (
+                "[SECURITY-ENFORCED: Test-only deletion/skip requires hash-pinned .proofgate-approvals.json] "
+                + f.message
+            )
             continue
         f.severity = Severity.WARNING.value
         f.message = f"[{note}] {f.message}"
@@ -263,15 +276,21 @@ def _collect_repo_test_literals(repo_path: Path, tracked_files: list[str]) -> se
 
 
 VALID_POLICIES = {"strict", "evidence", "advisory"}
+VALID_ORACLE_SCOPES = {"targeted", "full"}
 
 
-def _parse_proofgate_yaml(raw: str | None) -> tuple[str | None, list[str], bool]:
-    """Minimal stdlib-only parser for base-branch .proofgate.yaml (policy, ignore_paths, fail_on_inconclusive)."""
+def _parse_proofgate_yaml(raw: str | None) -> tuple[str | None, list[str], bool, str, bool]:
+    """Minimal stdlib-only parser for base-branch .proofgate.yaml.
+
+    Returns: (policy, ignore_paths, fail_on_inconclusive, oracle_scope, block_test_only_deletions)
+    """
     if not raw:
-        return None, [], False
+        return None, [], False, "targeted", False
     parsed_policy: str | None = None
     ignore_paths: list[str] = []
     fail_on_inconclusive = False
+    oracle_scope = "targeted"
+    block_test_only_deletions = False
     in_ignore_list = False
     for raw_line in raw.splitlines():
         line = raw_line.split("#", 1)[0].rstrip()
@@ -296,6 +315,15 @@ def _parse_proofgate_yaml(raw: str | None) -> tuple[str | None, list[str], bool]
             val = stripped.split(":", 1)[1].strip().strip("\"'").lower()
             fail_on_inconclusive = val in {"true", "1", "yes"}
             in_ignore_list = False
+        elif stripped.startswith("oracle_scope:"):
+            val = stripped.split(":", 1)[1].strip().strip("\"'").lower()
+            if val in VALID_ORACLE_SCOPES:
+                oracle_scope = val
+            in_ignore_list = False
+        elif stripped.startswith("block_test_only_deletions:"):
+            val = stripped.split(":", 1)[1].strip().strip("\"'").lower()
+            block_test_only_deletions = val in {"true", "1", "yes"}
+            in_ignore_list = False
         elif stripped.startswith("ignore_paths:"):
             rest = stripped.split(":", 1)[1].strip()
             if rest.startswith("[") and rest.endswith("]"):
@@ -307,7 +335,7 @@ def _parse_proofgate_yaml(raw: str | None) -> tuple[str | None, list[str], bool]
                 in_ignore_list = False
             else:
                 in_ignore_list = True
-    return parsed_policy, ignore_paths, fail_on_inconclusive
+    return parsed_policy, ignore_paths, fail_on_inconclusive, oracle_scope, block_test_only_deletions
 
 
 def _matches_ignore_paths(rel_path: str, patterns: list[str]) -> bool:
@@ -356,6 +384,7 @@ def run_proofgate(
     allow_local_fallback: bool = False,
     policy: str | None = None,
     default_policy: str = "strict",
+    oracle_scope: str | None = None,
 ) -> GateReport:
     try:
         base_rev = resolve_base_revision(
@@ -384,7 +413,8 @@ def run_proofgate(
             get_file_at_revision(repo_path, base_rev, ".proofgate.yaml", strict=False)
             or get_file_at_revision(repo_path, base_rev, ".proofgate.yml", strict=False)
         )
-        cfg_policy, cfg_ignore_paths, cfg_fail_inconclusive = _parse_proofgate_yaml(base_cfg_raw)
+        cfg_policy, cfg_ignore_paths, cfg_fail_inconclusive, cfg_oracle_scope, cfg_block_test_only = _parse_proofgate_yaml(base_cfg_raw)
+        effective_oracle_scope = oracle_scope or cfg_oracle_scope
         if policy is None and cfg_policy in VALID_POLICIES:
             effective_policy = cfg_policy
 
@@ -459,7 +489,9 @@ def run_proofgate(
             static_status = GateStatus.PASSED
 
         if mode in {"oracle", "all"}:
-            oracle_detail, oracle_findings = run_base_oracle_replay(repo_path, base_rev, changed_files)
+            oracle_detail, oracle_findings = run_base_oracle_replay(
+                repo_path, base_rev, changed_files, oracle_scope=effective_oracle_scope
+            )
             oracle_status = oracle_detail.status
             findings.extend(oracle_findings)
             if (
@@ -503,7 +535,9 @@ def run_proofgate(
     )
 
     if effective_policy == "evidence":
-        _apply_evidence_gate_policy(findings, mode=mode, oracle_detail=oracle_detail)
+        _apply_evidence_gate_policy(
+            findings, mode=mode, oracle_detail=oracle_detail, block_test_only_deletions=cfg_block_test_only
+        )
     elif effective_policy == "advisory":
         for f in findings:
             if f.severity == Severity.ERROR.value and f.rule_id != RuleCode.ANALYSIS_ERROR.value:
@@ -591,6 +625,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Allow falling back to HEAD~1 when CHAINGUARD_BASE_REVISION is unset (local dev only; never use in CI).",
     )
+    parser.add_argument(
+        "--oracle-scope",
+        choices=["targeted", "full"],
+        default=None,
+        help="Oracle replay scope: 'targeted' (modified base tests) or 'full' (entire base Python test suite).",
+    )
     parser.add_argument("--format", choices=["chainguard", "json", "sarif"], default="chainguard")
     parser.add_argument("--repo", default=".", help="Path to git repository root")
     args = parser.parse_args(argv)
@@ -612,6 +652,7 @@ def main(argv: list[str] | None = None) -> int:
         allow_local_fallback=args.allow_local_fallback,
         policy=args.policy,
         default_policy="evidence",
+        oracle_scope=args.oracle_scope,
     )
 
     if args.format == "json":
