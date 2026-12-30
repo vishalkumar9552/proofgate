@@ -727,7 +727,7 @@ def _run_python_nonce_collector(
         _PYTHON_COLLECTOR_TEMPLATE
         .replace("__HMAC_KEY_HEX_JSON__", json.dumps(hmac_key.hex()))
         .replace("__NONCE_JSON__", json.dumps(nonce))
-        .replace("__PIPE_FD_JSON__", json.dumps(w_fd if use_pipe else None))
+        .replace("__PIPE_FD_JSON__", repr(w_fd if use_pipe else None))
         .replace("__REPORT_PATH_JSON__", json.dumps(str(report_file)))
         .replace("__WORK_DIR_JSON__", json.dumps(str(work_copy)))
         .replace("__TEST_FILES_JSON__", json.dumps(py_tests))
