@@ -1878,3 +1878,79 @@ def test_v571_bounded_runner_kills_process_group_on_timeout_and_caps_output(tmp_
             env=_build_safe_child_env(),
             timeout=1,
         )
+
+
+def test_v572_tier2_non_python_static_warnings_labeled_advisory_while_hard_blocks_stay_errors() -> None:
+    """v5.7.2: JS/TS and Go Gate 1 soft warnings are explicitly tagged Tier 2 advisory; Python & hard blocks are not."""
+    import json as _json
+    from models import Finding, GateReport, GateStatus, Severity
+    from reporter import render_chainguard_output, render_sarif_output
+
+    findings = [
+        Finding(
+            rule_id="PG003",
+            severity=Severity.WARNING.value,
+            file="src/app.test.ts",
+            line=14,
+            symbol="calculates total",
+            message="Assertion count decreased in JS/TS test.",
+            forbidden_action="Do not weaken assertions.",
+            required_fix="Restore assertion.",
+        ),
+        Finding(
+            rule_id="PG001",
+            severity=Severity.WARNING.value,
+            file="pkg/calc_test.go",
+            line=22,
+            symbol="TestCalc",
+            message="Test function removed in Go test file.",
+            forbidden_action="Do not delete tests.",
+            required_fix="Restore test function.",
+        ),
+        Finding(
+            rule_id="PG003",
+            severity=Severity.WARNING.value,
+            file="tests/test_calc.py",
+            line=9,
+            symbol="test_calc",
+            message="Assertion weakened in Python test.",
+            forbidden_action="Do not weaken assertions.",
+            required_fix="Restore assertion.",
+        ),
+        Finding(
+            rule_id="PG005",
+            severity=Severity.ERROR.value,
+            file="src/app.test.ts",
+            line=30,
+            symbol="it.only",
+            message="Focused test filter (.only) disables sibling tests.",
+            forbidden_action="Do not commit .only filters.",
+            required_fix="Remove .only.",
+        ),
+    ]
+    report = GateReport(
+        status=GateStatus.FAILED,
+        base_revision="abc1234567890",
+        files_scanned=3,
+        static_status=GateStatus.FAILED,
+        oracle_status=GateStatus.SKIPPED,
+        findings=findings,
+        policy="evidence",
+    )
+
+    rendered = render_chainguard_output(report)
+    assert "[Tier 2 advisory — Gate 2 authoritative] Assertion count decreased in JS/TS test." in rendered
+    assert "[Tier 2 advisory — Gate 2 authoritative] Test function removed in Go test file." in rendered
+    assert "[Tier 2 advisory — Gate 2 authoritative] Assertion weakened in Python test." not in rendered
+    assert "[Tier 2 advisory — Gate 2 authoritative] Focused test filter (.only)" not in rendered
+
+    sarif = _json.loads(render_sarif_output(report))
+    assert sarif["runs"][0]["tool"]["driver"]["version"] == "5.7.2"
+    tiers_by_key = {
+        (r["ruleId"], r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]): r["properties"]["analysis_tier"]
+        for r in sarif["runs"][0]["results"]
+    }
+    assert tiers_by_key[("PG003", "src/app.test.ts")] == "tier2_advisory"
+    assert tiers_by_key[("PG001", "pkg/calc_test.go")] == "tier2_advisory"
+    assert tiers_by_key[("PG003", "tests/test_calc.py")] == "tier1_ast"
+    assert tiers_by_key[("PG005", "src/app.test.ts")] == "deterministic_hard_block"

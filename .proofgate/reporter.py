@@ -45,6 +45,38 @@ def _escape_annotation(msg: str) -> str:
     return msg.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
+_TIER2_EXTENSIONS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go")
+_SOFT_NOMINATION_RULES = {"PG001", "PG002", "PG003", "PG004", "PG006"}
+_TIER2_ADVISORY_PREFIX = "[Tier 2 advisory — Gate 2 authoritative] "
+
+
+def _is_tier2_advisory_finding(f: Finding) -> bool:
+    """Return True for non-Python Gate 1 soft nominations where Gate 2 native replay is authoritative."""
+    path_lower = (f.file or "").lower()
+    return (
+        f.severity == Severity.WARNING.value
+        and f.rule_id in _SOFT_NOMINATION_RULES
+        and path_lower.endswith(_TIER2_EXTENSIONS)
+    )
+
+
+def _format_finding_message(f: Finding) -> str:
+    msg = f.message
+    if _is_tier2_advisory_finding(f) and not msg.startswith(_TIER2_ADVISORY_PREFIX):
+        return f"{_TIER2_ADVISORY_PREFIX}{msg}"
+    return msg
+
+
+def _analysis_tier(f: Finding) -> str:
+    if f.severity == Severity.ERROR.value:
+        return "deterministic_hard_block"
+    if _is_tier2_advisory_finding(f):
+        return "tier2_advisory"
+    if (f.file or "").lower().endswith(".py"):
+        return "tier1_ast"
+    return "general"
+
+
 def _sort_findings(findings: list[Finding]) -> list[Finding]:
     rank = {Severity.ERROR.value: 0, Severity.WARNING.value: 1, Severity.NOTICE.value: 2}
     return sorted(findings, key=lambda f: (rank.get(f.severity, 9), f.file, f.line, f.rule_id))
@@ -90,7 +122,7 @@ def render_chainguard_output(report: GateReport) -> str:
         )
         for f in sorted_findings[:40]:
             loc = f"`{f.file}:{f.line}`"
-            msg = f.message.replace("|", "\\|")
+            msg = _format_finding_message(f).replace("|", "\\|")
             summary_lines.append(f"| `{f.rule_id}` | {f.severity} | {loc} | {msg} |")
         if len(sorted_findings) > 40:
             summary_lines.append(f"| ... | — | — | {len(sorted_findings) - 40} additional finding(s) omitted |")
@@ -158,7 +190,7 @@ def render_chainguard_output(report: GateReport) -> str:
     for f in annotation_findings[:MAX_ANNOTATIONS]:
         level = f.severity if f.severity in {"error", "warning", "notice"} else "error"
         title = _escape_annotation(f"ProofGate [{f.rule_id}]")
-        body = _escape_annotation(redact_secrets(f"{f.message} Fix: {f.required_fix}"))
+        body = _escape_annotation(redact_secrets(f"{_format_finding_message(f)} Fix: {f.required_fix}"))
         lines.append(f"::{level} file={f.file},line={f.line},title={title}::{body}")
 
     return "\n".join(lines) + "\n"
@@ -198,7 +230,7 @@ def render_sarif_output(report: GateReport) -> str:
                 "defaultConfiguration": {"level": "error" if f.severity == Severity.ERROR.value else "warning"},
             }
         level = "error" if f.severity == Severity.ERROR.value else ("warning" if f.severity == Severity.WARNING.value else "note")
-        msg_text = f.message
+        msg_text = _format_finding_message(f)
         if f.required_fix:
             msg_text = f"{msg_text} Required fix: {f.required_fix}"
         props: dict[str, object] = {
@@ -206,6 +238,7 @@ def render_sarif_output(report: GateReport) -> str:
             "forbidden_action": f.forbidden_action,
             "required_fix": f.required_fix,
             "policy": report.policy,
+            "analysis_tier": _analysis_tier(f),
         }
         if f.restore_test_diff:
             props["restore_test_diff"] = f.restore_test_diff
@@ -236,7 +269,7 @@ def render_sarif_output(report: GateReport) -> str:
                 "tool": {
                     "driver": {
                         "name": "ProofGate",
-                        "version": "5.7.0",
+                        "version": "5.7.2",
                         "informationUri": "https://github.com/vishalkumar9552/proofgate",
                         "rules": list(seen_rules.values()),
                     }
