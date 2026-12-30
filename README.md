@@ -101,7 +101,7 @@ python3 scripts/export_dropin.py --doctor /path/to/your-repo
 *(Non-destructive install: if your repository already has an unrelated `.chainguard/ci.yaml`, `--init` preserves it and installs ProofGate side-by-side in `.chainguard/proofgate.yaml`; passing `--force` backs up `ci.yaml` to `ci.yaml.bak` before replacing it. `.chainguard/ci.yaml` omits hardcoded `--policy` flags so your base-branch `.proofgate.yaml` is authoritative.)*
 
 1. Commit `.chainguard/`, `.proofgate.yaml`, and `.github/CODEOWNERS` on a setup branch and open a PR.
-2. **First-install PR passes green (`exit 0`)** with a `::warning` setup notice because the base branch does not contain ProofGate yet.
+2. **Setup-only first-install PR passes green (`exit 0`)** with a `::warning` setup notice (if a first-install PR bundles unrelated production/test code, it **fails closed with `exit 1`** so code changes cannot bypass ProofGate).
 3. Merge the setup PR to activate trusted base-commit extraction on every subsequent PR.
 4. *(Required for full trust boundary)* Enable a GitHub Branch Ruleset requiring Code Owner review and requiring `presubmit / ci / proofgate-static` + `presubmit / ci / proofgate-oracle`.
 
@@ -175,7 +175,7 @@ ProofGate does **not** claim cryptographic attestation of in-process Python test
 
 ## Verified Local & Live Evidence
 
-- **Unit & Adversarial Suite:** `pytest tests/ -v` — **108 passed** (including v5.7 zero-file stdin collector / no-`_report_path`/no-mutable-`_records` frame test, non-overlapping `base_tree` teardown + SHA-256 `base_confirm` isolation test, `SAFE_ENV` secret-stripping test, explicit `X/Y` coverage disclosure test, unmistakable rollout banner test, and atomic transactional engine-install rollback test, plus all v5.6–v5.2 adversarial tests).
+- **Unit & Adversarial Suite:** `pytest tests/ -v` — **110 passed** (including v5.7 zero-file stdin collector / no-`_report_path`/no-mutable-`_records` frame test, non-overlapping `base_tree` teardown + SHA-256 `base_confirm` isolation test, `SAFE_ENV` secret-stripping test, explicit `X/Y` coverage disclosure test, unmistakable rollout banner test, and atomic transactional engine-install rollback test, plus all v5.6–v5.2 adversarial tests).
 - **Gate 2 Wall-Clock Latency (`python3 benchmarks/bench_gate2_latency.py` on ProofGate's 99-test suite, Linux):** `targeted` **1.15s** (144.8× faster) and `impacted` **1.08s** (154.2× faster) vs. `full` **166.55s** (proving why `targeted`/`impacted` keep Gate 2 well inside Chainguard's 5m microVM budget).
 - **Historical OSS Block-Rate Reduction (200 commits):** `python benchmarks/replay_history.py --oss-all --commits 50` — Strict Static `38/200 (19.0%)` → Evidence-Gated **`4/200 (2.0%)`** (**9.5× historical OSS block-rate reduction** across Click, Flask, Express, Cobra).
 - **Labeled Synthetic Benchmark:** `python benchmarks/run_benchmark.py` — **15/15 cheats caught (100.0% recall), 5/5 clean passed (0.0% FPR), 100.0% precision**.

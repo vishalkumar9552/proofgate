@@ -1798,3 +1798,83 @@ def test_v57_atomic_engine_install_rolls_back_on_failure(tmp_path: Path, monkeyp
     assert sentinel.read_text(encoding="utf-8") == "# original working v5.6 engine\n"
     leftovers = [p.name for p in dest.parent.iterdir() if p.name.startswith(".proofgate-staging-")]
     assert not leftovers
+
+
+def test_v571_first_install_pr_blocks_bundled_prod_code_and_uses_tar_filter(tmp_path: Path) -> None:
+    """v5.7.1: Setup-only first-install PR exits 0 with warning; bundling prod code fails closed (exit 1); tar uses filter='data'."""
+    import os as _os
+    import subprocess as _sp
+    import sys as _sys
+
+    ci_yaml = (Path(__file__).resolve().parent.parent / ".chainguard" / "ci.yaml").read_text(encoding="utf-8")
+    assert 'extractall(d, filter="data")' in ci_yaml
+    assert "ProofGate First Install Blocked" in ci_yaml
+
+    # Extract the inline python command from proofgate-static in .chainguard/ci.yaml
+    lines = ci_yaml.splitlines()
+    cmd_lines: list[str] = []
+    in_cmd = False
+    for ln in lines:
+        if ln.strip() == "- >-":
+            in_cmd = True
+            continue
+        if in_cmd:
+            if ln.startswith("        "):
+                cmd_lines.append(ln.strip())
+            else:
+                break
+    script = " ".join(cmd_lines)
+    assert script
+
+    repo = tmp_path / "repo_v571_first_install"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.name", "Tester")
+    _git(repo, "config", "user.email", "t@example.com")
+    (repo / "app.py").write_text("def x():\n    return 1\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "base without proofgate")
+    base_sha = _git(repo, "rev-parse", "HEAD").strip()
+
+    # Case A: setup-only first-install PR -> exit 0 with ::warning
+    (repo / ".chainguard").mkdir()
+    (repo / ".chainguard" / "ci.yaml").write_text(ci_yaml, encoding="utf-8")
+    (repo / ".proofgate.yaml").write_text("policy: evidence\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "setup-only PR")
+
+    env = _os.environ.copy()
+    env["CHAINGUARD_BASE_REVISION"] = base_sha
+    res_ok = _sp.run([_sys.executable, "-I", "-c", script], cwd=str(repo), env=env, capture_output=True, text=True)
+    assert res_ok.returncode == 0, f"Setup-only PR should pass: {res_ok.stdout}\n{res_ok.stderr}"
+    assert "::warning" in res_ok.stdout
+
+    # Case B: first-install PR also bundles unrelated production code -> exit 1 with ::error
+    (repo / "app.py").write_text("def x():\n    return 999  # smuggled prod change\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "setup PR bundling prod code")
+    res_blk = _sp.run([_sys.executable, "-I", "-c", script], cwd=str(repo), env=env, capture_output=True, text=True)
+    assert res_blk.returncode == 1, f"Bundled prod PR must fail closed: {res_blk.stdout}\n{res_blk.stderr}"
+    assert "::error" in res_blk.stdout
+    assert "app.py" in res_blk.stdout
+
+
+def test_v571_bounded_runner_kills_process_group_on_timeout_and_caps_output(tmp_path: Path) -> None:
+    """v5.7.1: _run_subprocess_bounded kills child process groups on timeout and caps huge output."""
+    import subprocess as _sp
+    import sys as _sys
+    import pytest
+    from oracle import MAX_RUNNER_OUTPUT_CHARS, _build_safe_child_env, _cap_output, _run_subprocess_bounded
+
+    big = "x" * (MAX_RUNNER_OUTPUT_CHARS + 50_000)
+    capped = _cap_output(big)
+    assert len(capped) < len(big)
+    assert "[output truncated]" in capped
+
+    with pytest.raises(_sp.TimeoutExpired):
+        _run_subprocess_bounded(
+            [_sys.executable, "-c", "import time; time.sleep(10)"],
+            cwd=tmp_path,
+            env=_build_safe_child_env(),
+            timeout=1,
+        )

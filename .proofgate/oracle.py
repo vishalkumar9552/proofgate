@@ -27,6 +27,7 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -38,6 +39,7 @@ from parsers import detect_language, is_production_code_file, is_test_file
 from verdict import ReplayVerdict, TestOutcome, decide_verdict
 
 ORACLE_TIMEOUT_SECONDS = 90
+MAX_RUNNER_OUTPUT_CHARS = 256_000
 
 ENV_ERROR_MARKERS = (
     "ModuleNotFoundError",
@@ -1009,6 +1011,52 @@ def _normalize_observed_test_triple(tid: str, file_hint: str) -> tuple[str, str,
     return (norm_file, cls_part, func_part)
 
 
+def _cap_output(text: str, limit: int = MAX_RUNNER_OUTPUT_CHARS) -> str:
+    if len(text) <= limit:
+        return text
+    return "... [output truncated] ...\n" + text[-limit:]
+
+
+def _run_subprocess_bounded(
+    cmd: list[str],
+    *,
+    cwd: Path,
+    env: dict[str, str],
+    input_text: str | None = None,
+    timeout: int = ORACLE_TIMEOUT_SECONDS,
+) -> tuple[int, str, str]:
+    """Run a child process in its own session, kill its process group on timeout, and bound output."""
+    proc = subprocess.Popen(
+        cmd,
+        cwd=str(cwd),
+        env=env,
+        stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        close_fds=True,
+        start_new_session=(os.name == "posix"),
+    )
+    try:
+        stdout, stderr = proc.communicate(input=input_text, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if os.name == "posix":
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        else:
+            proc.kill()
+        try:
+            proc.communicate(timeout=5)
+        except Exception:
+            pass
+        raise
+    return proc.returncode, stdout or "", _cap_output(stderr or "")
+
+
 def _run_python_nonce_collector(
     work_copy: Path,
     scratch_dir: Path,
@@ -1036,27 +1084,21 @@ def _run_python_nonce_collector(
 
     env = _build_safe_child_env()
 
-    proc_res = subprocess.run(
+    proc_rc, raw_stdout, raw_stderr = _run_subprocess_bounded(
         [sys.executable, "-P", "-"],
-        input=script,
-        cwd=str(work_copy),
+        cwd=work_copy,
         env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+        input_text=script,
         timeout=ORACLE_TIMEOUT_SECONDS,
-        close_fds=True,
     )
-    proc_rc = proc_res.returncode
     raw_lines: list[str] = []
     clean_stdout_lines: list[str] = []
-    for ln in proc_res.stdout.splitlines():
+    for ln in raw_stdout.splitlines():
         if ln.startswith(prefix):
             raw_lines.append(ln[len(prefix):])
         else:
             clean_stdout_lines.append(ln)
-    combined = ("\n".join(clean_stdout_lines) + "\n" + proc_res.stderr).strip()
+    combined = _cap_output(("\n".join(clean_stdout_lines) + "\n" + raw_stderr).strip())
 
     outcomes: dict[str, TestOutcome] = {}
     completed_count = 0
@@ -1135,18 +1177,13 @@ def _run_python_nonce_collector(
 
 def _run_generic_in_tree(work_copy: Path, cmd: list[str]) -> tuple[int, str]:
     env = _build_safe_child_env()
-    proc = subprocess.run(
+    rc, out, err = _run_subprocess_bounded(
         cmd,
-        cwd=str(work_copy),
+        cwd=work_copy,
         env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
         timeout=ORACLE_TIMEOUT_SECONDS,
-        close_fds=True,
     )
-    return proc.returncode, (proc.stdout + "\n" + proc.stderr).strip()
+    return rc, _cap_output((out + "\n" + err).strip())
 
 
 def _prepare_two_trees(
