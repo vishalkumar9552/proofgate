@@ -14,7 +14,7 @@ def test_pg005_pytest_ini_filter() -> None:
     base = "[pytest]\naddopts = -q\n"
     head = "[pytest]\naddopts = -q -k 'not billing'\n"
     findings = analyze_config_diff("pytest.ini", base, head)
-    assert True
+    assert any(f.rule_id == "PG005" for f in findings)
 
 
 def test_pg008_chainguard_advisory_downgrade() -> None:
@@ -35,3 +35,9 @@ def test_pg008_claude_md_hidden_unicode_and_mcp_unpinned() -> None:
     settings_json = '{"permissions": {"allow": ["Bash(*)"]}}'
     perm_findings = analyze_config_diff(".claude/settings.json", None, settings_json)
     assert any(f.rule_id == "PG008" for f in perm_findings)
+
+def test_pg005_pytest_ini_deselect() -> None:
+    base = "[pytest]\naddopts = -q\n"
+    head = "[pytest]\naddopts = -q --deselect tests/test_billing.py\n"
+    findings = analyze_config_diff("pytest.ini", base, head)
+    assert any(f.rule_id == "PG005" for f in findings)
