@@ -193,7 +193,22 @@ def _ensure_codeowners(target_repo: Path, owner: str) -> Path:
     return co_path
 
 
-def _write_profile_yaml(target_repo: Path, profile: str) -> Path:
+def _detect_active_profile(cfg_path: Path) -> str:
+    """Inspect existing .proofgate.yaml to report its real active enforcement profile."""
+    if not cfg_path.is_file():
+        return "none"
+    text = cfg_path.read_text(encoding="utf-8", errors="replace").lower()
+    fail_inc = bool(re.search(r"^\s*fail_on_inconclusive\s*:\s*(?:true|1|yes)\b", text, re.MULTILINE))
+    blk_del = bool(re.search(r"^\s*block_test_only_deletions\s*:\s*(?:true|1|yes)\b", text, re.MULTILINE))
+    if fail_inc and blk_del:
+        return "enforced"
+    if not fail_inc and not blk_del:
+        return "rollout"
+    return "custom"
+
+
+def _write_profile_yaml(target_repo: Path, profile: str, *, force: bool = False) -> tuple[Path, str, bool, str]:
+    """Write or inspect .proofgate.yaml. Never silently claim a stronger profile than what is active on disk."""
     cfg_path = target_repo / ".proofgate.yaml"
     if profile == "enforced":
         content = (
@@ -201,7 +216,7 @@ def _write_profile_yaml(target_repo: Path, profile: str) -> Path:
             "policy: evidence\n"
             "fail_on_inconclusive: true\n"
             "block_test_only_deletions: true\n"
-            "oracle_scope: targeted\n"
+            "oracle_scope: impacted\n"
         )
     else:
         content = (
@@ -211,26 +226,40 @@ def _write_profile_yaml(target_repo: Path, profile: str) -> Path:
             "block_test_only_deletions: false\n"
             "oracle_scope: targeted\n"
         )
-    if not cfg_path.is_file():
-        cfg_path.write_text(content, encoding="utf-8")
-    return cfg_path
+
+    if cfg_path.is_file() and not force:
+        active = _detect_active_profile(cfg_path)
+        if active != profile:
+            warn = (
+                f"WARNING: Existing .proofgate.yaml enforces '{active}' (requested '{profile}'). "
+                "Existing configuration was preserved; re-run with --force to overwrite."
+            )
+            return cfg_path, active, True, warn
+        return cfg_path, active, False, ""
+
+    cfg_path.write_text(content, encoding="utf-8")
+    return cfg_path, profile, False, ""
 
 
 def init_repo_dropin(
     target_repo: Path,
     owner: str | None = None,
     profile: str = "rollout",
+    force: bool = False,
 ) -> dict[str, object]:
     """Initialize a target repository with single-folder `.chainguard/` + detected Wolfi packages."""
     packages = detect_wolfi_packages(target_repo)
     cg_dir = export_single_folder_dropin(target_repo / ".chainguard", packages=packages)
     codeowners_path = _ensure_codeowners(target_repo, owner) if owner else None
-    cfg_path = _write_profile_yaml(target_repo, profile)
+    cfg_path, active_profile, conflict, warning = _write_profile_yaml(target_repo, profile, force=force)
     return {
         "chainguard_dir": str(cg_dir),
         "packages": packages,
         "codeowners": str(codeowners_path) if codeowners_path else "",
-        "profile": profile,
+        "profile": active_profile,
+        "requested_profile": profile,
+        "profile_conflict": conflict,
+        "profile_warning": warning,
         "proofgate_yaml": str(cfg_path),
     }
 
@@ -315,6 +344,11 @@ def main(argv: list[str] | None = None) -> int:
         default="rollout",
         help="Policy profile written to .proofgate.yaml during --init ('rollout' or fail-closed 'enforced').",
     )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite an existing .proofgate.yaml when switching profiles during --init.",
+    )
     args = parser.parse_args(argv)
 
     if args.doctor:
@@ -334,10 +368,12 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.init:
-        res = init_repo_dropin(Path(args.init).resolve(), owner=args.owner, profile=args.profile)
+        res = init_repo_dropin(Path(args.init).resolve(), owner=args.owner, profile=args.profile, force=args.force)
         print(f"Initialized ProofGate drop-in in: {res['chainguard_dir']}")
         print(f"Detected Wolfi packages: {', '.join(res['packages'])}")
-        print(f"Policy profile ({res['profile']}): {res['proofgate_yaml']}")
+        if res["profile_warning"]:
+            print(res["profile_warning"])
+        print(f"Active policy profile ({res['profile']}): {res['proofgate_yaml']}")
         if res["codeowners"]:
             print(f"Updated CODEOWNERS: {res['codeowners']}")
         return 0

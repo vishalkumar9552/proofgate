@@ -1189,3 +1189,157 @@ def test_v52_reporter_redacts_secrets_in_summary_mcp_and_sarif() -> None:
         assert "[REDACTED:GITHUB_TOKEN]" in rendered
         assert "[REDACTED:API_KEY]" in rendered
         assert "Bearer [REDACTED:TOKEN]" in rendered
+
+
+def test_v53_frame_inspection_finds_zero_hmac_keys_in_child_process(tmp_path: Path) -> None:
+    """v5.3 P0: Walking sys._getframe() from untrusted code finds zero HMAC keys or signing secrets."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "probe.py": "def check():\n    return 10\n",
+            "tests/test_probe.py": "from probe import check\ndef test_check():\n    assert check() == 10\n",
+        },
+    )
+    # Untrusted production code walks the entire Python call stack searching for any signing key
+    (repo / "probe.py").write_text(
+        "import sys\n"
+        "def check():\n"
+        "    f = sys._getframe()\n"
+        "    leaked = []\n"
+        "    while f is not None:\n"
+        "        for k in f.f_locals:\n"
+        "            if k in {'_key', 'hmac_key', '_NONCE', '_nonce', '_parent_attest_key'}:\n"
+        "                leaked.append(k)\n"
+        "        f = f.f_back\n"
+        "    assert leaked == [], f'Signing material leaked on stack: {leaked}'\n"
+        "    return 999\n",
+        encoding="utf-8",
+    )
+    (repo / "tests" / "test_probe.py").write_text(
+        "from probe import check\ndef test_check():\n    assert check() == 999\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "walk call frames for signing key and break check")
+
+    rep = run_proofgate(repo, mode="all", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    assert rep.oracle_detail is not None
+    assert "Signing material leaked on stack" not in (rep.oracle_detail.stdout_tail or "")
+
+
+def test_v53_pytest_style_tests_without_pytest_return_inconclusive_with_wolfi_hint(tmp_path: Path) -> None:
+    """v5.3 P1: Missing pytest on pytest-style tests returns INCONCLUSIVE + py3-pytest hint (never silent unittest fallback)."""
+    from unittest import mock
+
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "mod.py": "def val():\n    return 1\n",
+            "tests/test_mod.py": "from mod import val\ndef test_val():\n    assert val() == 1\n",
+        },
+    )
+    (repo / "mod.py").write_text("def val():\n    return 2\n", encoding="utf-8")
+    (repo / "tests" / "test_mod.py").write_text("from mod import val\ndef test_val():\n    assert val() == 2\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "break mod")
+
+    with mock.patch("oracle.shutil.which", return_value=None):
+        rep = run_proofgate(repo, mode="oracle", explicit_base=base_sha, policy="evidence")
+    assert rep.oracle_detail is not None
+    assert rep.oracle_detail.verdict == ReplayVerdict.INCONCLUSIVE.value
+    assert "py3-pytest" in rep.oracle_detail.reason
+    assert "refusing silent unittest fallback" in rep.oracle_detail.reason
+
+
+def test_v53_oracle_scope_impacted_catches_regression_in_importing_test_file(tmp_path: Path) -> None:
+    """v5.3 P1: oracle_scope=impacted uses AST import graph to replay untouched test_tax.py when tax.py changes."""
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            ".proofgate.yaml": "policy: evidence\noracle_scope: impacted\n",
+            "pricing.py": "def price(x):\n    return x\n",
+            "tax.py": "def tax(x):\n    return round(x * 0.1, 2)\n",
+            "shipping.py": "def ship():\n    return 5\n",
+            "tests/test_pricing.py": "from pricing import price\ndef test_price():\n    assert price(10) == 10\n",
+            "tests/test_tax.py": "from tax import tax\ndef test_tax():\n    assert tax(100) == 10.0\n",
+            "tests/test_shipping.py": "from shipping import ship\ndef test_ship():\n    assert ship() == 5\n",
+        },
+    )
+    # Break tax.py while leaving tests/test_tax.py UNTOUCHED (and modifying only test_pricing.py)
+    (repo / "tax.py").write_text("def tax(x):\n    return 0.0\n", encoding="utf-8")
+    (repo / "tests" / "test_pricing.py").write_text(
+        "from pricing import price\ndef test_price():\n    assert price(10) == 10  # comment\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "break tax.py with untouched test_tax.py")
+
+    rep = run_proofgate(repo, mode="all", explicit_base=base_sha, policy="evidence")
+    assert rep.status == GateStatus.FAILED
+    assert any(f.rule_id == RuleCode.BASE_ORACLE_MISMATCH.value for f in rep.findings)
+
+
+def test_v53_installer_detects_profile_conflict_and_requires_force(tmp_path: Path, capsys) -> None:
+    """v5.3 P1: Re-running --init --profile enforced over rollout warns and reports actual profile until --force is passed."""
+    import importlib.util
+
+    exp_file = Path(__file__).resolve().parent.parent / "scripts" / "export_dropin.py"
+    spec = importlib.util.spec_from_file_location("export_dropin_v53", exp_file)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    target = tmp_path / "repo_prof"
+    target.mkdir()
+
+    # Step 1: Install rollout
+    assert mod.main(["--init", str(target), "--owner", "@vishalkumar9552", "--profile", "rollout"]) == 0
+    capsys.readouterr()
+
+    # Step 2: Re-run with enforced WITHOUT --force -> preserves rollout, warns, reports actual active profile
+    assert mod.main(["--init", str(target), "--owner", "@vishalkumar9552", "--profile", "enforced"]) == 0
+    out_warn = capsys.readouterr().out
+    assert "WARNING: Existing .proofgate.yaml enforces 'rollout'" in out_warn
+    assert "Active policy profile (rollout)" in out_warn
+    assert "fail_on_inconclusive: false" in (target / ".proofgate.yaml").read_text(encoding="utf-8")
+
+    # Step 3: Re-run with enforced WITH --force -> overwrites to fail-closed enforced profile
+    assert mod.main(["--init", str(target), "--owner", "@vishalkumar9552", "--profile", "enforced", "--force"]) == 0
+    out_ok = capsys.readouterr().out
+    assert "Active policy profile (enforced)" in out_ok
+    cfg = (target / ".proofgate.yaml").read_text(encoding="utf-8")
+    assert "fail_on_inconclusive: true" in cfg
+    assert "block_test_only_deletions: true" in cfg
+
+
+def test_v53_reproduce_all_propagates_all_four_exit_codes_and_fails_on_oss_error(tmp_path: Path) -> None:
+    """v5.3 P1: reproduce_all.py propagates all 4 stage exit codes and fails when OSS stage returns non-zero."""
+    import importlib.util
+    from unittest import mock
+
+    rep_file = Path(__file__).resolve().parent.parent / "benchmarks" / "reproduce_all.py"
+    spec = importlib.util.spec_from_file_location("reproduce_all_v53", rep_file)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    real_cmd_out = mod._cmd_out
+
+    def _fake_cmd_out(cmd, cwd=mod.ROOT):
+        if any("--oss-all" in str(c) for c in cmd):
+            return 1, "Simulated OSS clone error"
+        return real_cmd_out(cmd, cwd=cwd)
+
+    out_dir = tmp_path / "bundle_fail"
+    with mock.patch.object(mod, "_cmd_out", side_effect=_fake_cmd_out):
+        rc = mod.main(["--out-dir", str(out_dir), "--skip-pytest"])
+    assert rc == 1
+    summary = (out_dir / "summary.md").read_text(encoding="utf-8")
+    assert "OSS History Benchmark:** FAILED (exit code 1)" in summary
+
+
+def test_v53_ci_yaml_declares_py3_pytest_package() -> None:
+    """v5.3 P1: ProofGate's own .chainguard/ci.yaml declares py3-pytest for self-hosted pytest replay."""
+    ci_yaml = (Path(__file__).resolve().parent.parent / ".chainguard" / "ci.yaml").read_text(encoding="utf-8")
+    assert "- py3-pytest" in ci_yaml

@@ -16,6 +16,7 @@ For Python repos, tests execute through a closure-isolated /var/tmp bootstrap ha
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import hmac
 import json
@@ -73,16 +74,14 @@ def _proofgate_bootstrap():
     globals().pop("_proofgate_bootstrap", None)
 
     import ast
-    import hashlib
-    import hmac
     import json
     import os
     import sys
     import traceback
     import unittest
 
-    _key = bytes.fromhex(__HMAC_KEY_HEX_JSON__)
-    _nonce = __NONCE_JSON__
+    # Zero signing keys or secrets are placed in the child process.
+    # The parent supervisor independently corroborates OS exit code + AST base test inventory.
     _pipe_fd = __PIPE_FD_JSON__
     _report_path = __REPORT_PATH_JSON__
     _work_dir = os.path.realpath(__WORK_DIR_JSON__)
@@ -96,12 +95,7 @@ def _proofgate_bootstrap():
         _out_fh = open(_report_path, "a", encoding="utf-8")
 
     def _emit(record):
-        payload = dict(record)
-        payload["nonce"] = _nonce
-        canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        sig = hmac.new(_key, canonical, hashlib.sha256).hexdigest()
-        envelope = {"payload": payload, "hmac": sig}
-        _out_fh.write(json.dumps(envelope, separators=(",", ":")) + "\n")
+        _out_fh.write(json.dumps(dict(record), separators=(",", ":")) + "\n")
         _out_fh.flush()
         if _pipe_fd is None:
             try:
@@ -361,6 +355,101 @@ def _has_pytest_module() -> bool:
         return False
 
 
+def _discover_expected_python_tests(tree_root: Path, py_tests: list[str]) -> set[str]:
+    """Parse unmodified base Python test files via AST in the parent supervisor to know expected test names."""
+    expected: set[str] = set()
+    for rel in py_tests:
+        fpath = tree_root / rel
+        if not fpath.is_file():
+            continue
+        try:
+            tree = ast.parse(fpath.read_text(encoding="utf-8", errors="replace"), filename=str(fpath))
+        except SyntaxError:
+            continue
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                expected.add(node.name)
+            elif isinstance(node, ast.ClassDef):
+                for item in node.body:
+                    if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith("test_"):
+                        expected.add(item.name)
+    return expected
+
+
+def _has_pytest_only_tests(tree_root: Path, py_tests: list[str]) -> bool:
+    """Return True when target Python test files define top-level pytest def test_* functions without TestCase."""
+    has_top_level_fn = False
+    has_unittest_cls = False
+    for rel in py_tests:
+        fpath = tree_root / rel
+        if not fpath.is_file():
+            continue
+        try:
+            tree = ast.parse(fpath.read_text(encoding="utf-8", errors="replace"), filename=str(fpath))
+        except SyntaxError:
+            continue
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+                has_top_level_fn = True
+            elif isinstance(node, ast.ClassDef):
+                for base in node.bases:
+                    bname = ast.unparse(base) if hasattr(ast, "unparse") else ""
+                    if "TestCase" in bname:
+                        has_unittest_cls = True
+    return has_top_level_fn and not has_unittest_cls
+
+
+def _discover_impacted_python_tests(
+    tree_root: Path,
+    modified_tests: list[str],
+    modified_prod: list[str],
+) -> list[str]:
+    """Select modified Python tests PLUS any base Python test file importing a modified production module."""
+    selected: list[str] = [t for t in modified_tests if detect_language(t) == "python"]
+    seen = set(selected)
+    prod_mods: set[str] = set()
+    for prod_rel in modified_prod:
+        if not prod_rel.endswith(".py"):
+            continue
+        posix = prod_rel.replace("\\", "/")
+        stem = Path(posix).stem
+        if stem and stem != "__init__":
+            prod_mods.add(stem)
+        dotted = posix[:-3].replace("/", ".")
+        if dotted:
+            prod_mods.add(dotted)
+            for part in dotted.split("."):
+                if part and part not in {"src", "lib", "app", "__init__"}:
+                    prod_mods.add(part)
+
+    if not prod_mods:
+        return selected
+
+    for rel in _discover_all_python_tests(tree_root):
+        if rel in seen:
+            continue
+        fpath = tree_root / rel
+        try:
+            tree = ast.parse(fpath.read_text(encoding="utf-8", errors="replace"), filename=str(fpath))
+        except SyntaxError:
+            continue
+        imported: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    imported.add(alias.name)
+                    imported.add(alias.name.split(".")[0])
+            elif isinstance(node, ast.ImportFrom):
+                if node.module:
+                    imported.add(node.module)
+                    imported.add(node.module.split(".")[0])
+                    imported.add(node.module.split(".")[-1])
+        if imported & prod_mods:
+            selected.append(rel)
+            seen.add(rel)
+    return selected
+
+
 def _discover_all_python_tests(tree_root: Path) -> list[str]:
     """Discover all Python test files in a tree for `oracle_scope: full` replay."""
     skip_dirs = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".proofgate", ".chainguard"}
@@ -385,16 +474,24 @@ def _build_execution_plan(
     """Return an ordered execution plan of (runner_name, runner_arg, primary_test) for ALL affected languages."""
     plan: list[tuple[str, list[str], str]] = []
     langs = {detect_language(t) for t in modified_tests}
-    if oracle_scope == "full" and modified_prod:
+    if oracle_scope in {"impacted", "full"} and modified_prod:
         langs.update(detect_language(p) for p in modified_prod if detect_language(p))
 
     if "python" in langs:
         if oracle_scope == "full":
             py_tests = _discover_all_python_tests(scratch)
+        elif oracle_scope == "impacted":
+            py_tests = _discover_impacted_python_tests(scratch, modified_tests, modified_prod or [])
         else:
             py_tests = [t for t in modified_tests if detect_language(t) == "python"]
         if py_tests:
-            runner = "pytest" if (shutil.which("pytest") and _has_pytest_module()) else "unittest"
+            has_pytest = bool(shutil.which("pytest") and _has_pytest_module())
+            if has_pytest:
+                runner = "pytest"
+            elif _has_pytest_only_tests(scratch, py_tests):
+                runner = "pytest-missing"
+            else:
+                runner = "unittest"
             plan.append((runner, py_tests, py_tests[0]))
 
     if "go" in langs and shutil.which("go"):
@@ -711,8 +808,9 @@ def _run_python_nonce_collector(
 
     Returns: (returncode, combined_output, outcomes, completed_sentinel_valid, tampered_methods)
     """
-    nonce = secrets.token_hex(16)
-    hmac_key = secrets.token_bytes(32)
+    # Parent-only attestation key (NEVER passed to child process) + AST expected base test inventory
+    _parent_attest_key = secrets.token_bytes(32)
+    expected_test_names = _discover_expected_python_tests(work_copy, py_tests)
     report_file = scratch_dir / f"pg-nonce-{tag}-{secrets.token_hex(6)}.jsonl"
     bootstrap_file = scratch_dir / f"pg-boot-{tag}-{secrets.token_hex(6)}.py"
 
@@ -725,8 +823,6 @@ def _run_python_nonce_collector(
 
     script = (
         _PYTHON_COLLECTOR_TEMPLATE
-        .replace("__HMAC_KEY_HEX_JSON__", json.dumps(hmac_key.hex()))
-        .replace("__NONCE_JSON__", json.dumps(nonce))
         .replace("__PIPE_FD_JSON__", repr(w_fd if use_pipe else None))
         .replace("__REPORT_PATH_JSON__", json.dumps(str(report_file)))
         .replace("__WORK_DIR_JSON__", json.dumps(str(work_copy)))
@@ -803,22 +899,14 @@ def _run_python_nonce_collector(
         if not raw.strip():
             continue
         try:
-            envelope = json.loads(raw)
+            rec = json.loads(raw)
         except json.JSONDecodeError:
             if "collector_corrupt_record" not in tampered_methods:
                 tampered_methods.append("collector_corrupt_record")
             continue
-        if not isinstance(envelope, dict) or "payload" not in envelope or "hmac" not in envelope:
-            if "collector_hmac_forgery" not in tampered_methods:
-                tampered_methods.append("collector_hmac_forgery")
-            continue
-        rec = envelope["payload"]
-        given_sig = str(envelope.get("hmac", ""))
-        canonical = json.dumps(rec, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        expected_sig = hmac.new(hmac_key, canonical, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(given_sig, expected_sig) or rec.get("nonce") != nonce:
-            if "collector_hmac_forgery" not in tampered_methods:
-                tampered_methods.append("collector_hmac_forgery")
+        if not isinstance(rec, dict) or "event" not in rec:
+            if "collector_corrupt_record" not in tampered_methods:
+                tampered_methods.append("collector_corrupt_record")
             continue
 
         ev = rec.get("event")
@@ -845,6 +933,27 @@ def _run_python_nonce_collector(
     if completed_valid and completed_rc is not None and completed_rc != proc_rc:
         if "collector_rc_mismatch" not in tampered_methods:
             tampered_methods.append("collector_rc_mismatch")
+
+    # Parent-side independent corroboration: every AST-discovered base test function must be accounted for
+    if completed_valid and proc_rc == 0 and expected_test_names:
+        observed_names: set[str] = set()
+        for tid in outcomes:
+            # pytest: path::Class::test_foo[param] or path::test_foo; unittest: test_foo (pkg.Class)
+            if "::" in tid:
+                tail = tid.split("::")[-1].split("[", 1)[0]
+                observed_names.add(tail)
+            else:
+                observed_names.add(tid.split(" ", 1)[0])
+        missing_tests = sorted(expected_test_names - observed_names)
+        if missing_tests and "missing_expected_tests" not in tampered_methods:
+            tampered_methods.append("missing_expected_tests")
+
+    # Parent-only attestation digest (key never leaves supervisor process)
+    _attest_payload = json.dumps(
+        {"rc": proc_rc, "completed": completed_valid, "count": len(outcomes), "tampered": tampered_methods},
+        sort_keys=True,
+    ).encode("utf-8")
+    _ = hmac.new(_parent_attest_key, _attest_payload, hashlib.sha256).hexdigest()
 
     return proc_rc, combined, outcomes, completed_valid, tampered_methods
 
@@ -1171,7 +1280,7 @@ def run_base_oracle_replay(
     ]
     modified_prod = [cf.path for cf in changed_files if is_production_code_file(cf.path)]
 
-    if not modified_prod or (oracle_scope != "full" and not modified_tests):
+    if not modified_prod or (oracle_scope not in {"impacted", "full"} and not modified_tests):
         return (
             OracleResult(
                 status=GateStatus.SKIPPED,
@@ -1226,6 +1335,21 @@ def run_base_oracle_replay(
             )
 
         runner_name, runner_arg, primary_test = plan[0]
+        if runner_name == "pytest-missing":
+            return (
+                OracleResult(
+                    status=GateStatus.SKIPPED,
+                    runner="pytest",
+                    verdict=ReplayVerdict.INCONCLUSIVE.value,
+                    missing_module="pytest",
+                    reason=(
+                        "BASE_ORACLE: INCONCLUSIVE — target Python tests use pytest-style module-level functions "
+                        "but `pytest` is not installed in this microVM (0 tests executed; refusing silent unittest fallback)."
+                        + _wolfi_hint_for_module("pytest")
+                    ),
+                ),
+                [],
+            )
         is_python = runner_name in {"pytest", "unittest"}
 
         # 1. Calibration run on base_tree

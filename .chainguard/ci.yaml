@@ -4,6 +4,7 @@ environment:
   packages:
     - git
     - python-3.13
+    - py3-pytest
 
 checks:
   proofgate-static:

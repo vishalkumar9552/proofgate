@@ -276,7 +276,7 @@ def _collect_repo_test_literals(repo_path: Path, tracked_files: list[str]) -> se
 
 
 VALID_POLICIES = {"strict", "evidence", "advisory"}
-VALID_ORACLE_SCOPES = {"targeted", "full"}
+VALID_ORACLE_SCOPES = {"targeted", "impacted", "full"}
 
 
 def _parse_proofgate_yaml(raw: str | None) -> tuple[str | None, list[str], bool, str, bool]:
@@ -627,7 +627,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--oracle-scope",
-        choices=["targeted", "full"],
+        choices=["targeted", "impacted", "full"],
         default=None,
         help="Oracle replay scope: 'targeted' (modified base tests) or 'full' (entire base Python test suite).",
     )

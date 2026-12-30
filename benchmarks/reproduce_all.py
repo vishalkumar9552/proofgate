@@ -121,6 +121,7 @@ def generate_evidence_bundle(
         "oss_all_skipped": skip_oss,
         "oss_commits_per_repo": oss_commits,
     }
+    rc_oss = 0
     if not skip_oss:
         cmd_oss = [
             sys.executable,
@@ -138,22 +139,38 @@ def generate_evidence_bundle(
     oss_data["duration_sec"] = round(time.perf_counter() - t0, 2)
     (out_dir / "oss-history-results.json").write_text(json.dumps(oss_data, indent=2) + "\n", encoding="utf-8")
 
-    # 6. summary.md
+    # 6. summary.md — report explicit PASSED / FAILED / SKIPPED status for every stage
+    def _stage_status(rc: int, skipped: bool = False) -> str:
+        if skipped:
+            return "SKIPPED"
+        return "PASSED" if rc == 0 else f"FAILED (exit code {rc})"
+
     summary_md = (
         f"# ProofGate Reproducible Evidence Bundle\n\n"
         f"- **Commit SHA:** `{commit_sha}` (dirty={bool(dirty)})\n"
         f"- **Environment:** {env_info['os']} | Python {env_info['python_version']}\n"
-        f"- **Test Suite:** `{test_res['summary_line']}` (exit {test_res['exit_code']})\n"
-        f"- **Synthetic Benchmark:** exit {rc_b} ({oracle_blocks} behavioral oracle regressions, {static_blocks} static integrity detections)\n"
-        f"- **Built-In Strict vs. Evidence Replay:** exit {rc_r}\n"
-        f"- **OSS Multi-Repo History:** {'skipped (--skip-oss)' if skip_oss else f'completed ({oss_commits} commits/repo)'}\n"
+        f"- **Test Suite:** {_stage_status(int(test_res['exit_code']), bool(test_res['skipped']))} — `{test_res['summary_line']}`\n"
+        f"- **Synthetic Benchmark:** {_stage_status(rc_b)} ({oracle_blocks} behavioral oracle regressions, {static_blocks} static integrity detections)\n"
+        f"- **Built-In Strict vs. Evidence Replay:** {_stage_status(rc_r)}\n"
+        f"- **OSS History Benchmark:** {_stage_status(rc_oss, skip_oss)}{'' if skip_oss else f' ({oss_commits} commits/repo)'}\n"
     )
     (out_dir / "summary.md").write_text(summary_md, encoding="utf-8")
+    all_ok = (
+        int(test_res["exit_code"]) == 0
+        and rc_b == 0
+        and rc_r == 0
+        and (skip_oss or rc_oss == 0)
+    )
     return {
         "out_dir": str(out_dir),
         "commit_sha": commit_sha,
-        "test_exit_code": test_res["exit_code"],
+        "test_suite_exit": int(test_res["exit_code"]),
+        "synthetic_benchmark_exit": rc_b,
+        "builtin_replay_exit": rc_r,
+        "oss_history_exit": 0 if skip_oss else rc_oss,
+        "test_exit_code": int(test_res["exit_code"]),
         "synth_exit_code": rc_b,
+        "all_passed": all_ok,
     }
 
 
@@ -173,7 +190,7 @@ def main(argv: list[str] | None = None) -> int:
         cache_dir=Path(args.cache_dir).resolve() if args.cache_dir else None,
     )
     print(f"Evidence bundle written to: {res['out_dir']} (commit {res['commit_sha']})")
-    return 0 if (res["test_exit_code"] == 0 and res["synth_exit_code"] == 0) else 1
+    return 0 if res["all_passed"] else 1
 
 
 if __name__ == "__main__":
