@@ -1343,3 +1343,153 @@ def test_v53_ci_yaml_declares_py3_pytest_package() -> None:
     """v5.3 P1: ProofGate's own .chainguard/ci.yaml declares py3-pytest for self-hosted pytest replay."""
     ci_yaml = (Path(__file__).resolve().parent.parent / ".chainguard" / "ci.yaml").read_text(encoding="utf-8")
     assert "- py3-pytest" in ci_yaml
+
+
+def test_v54_ci_yaml_defers_policy_to_base_proofgate_yaml(tmp_path: Path) -> None:
+    """v5.4: .chainguard/ci.yaml omits hardcoded --policy so base .proofgate.yaml (strict/evidence/advisory) is authoritative."""
+    from proofgate import main as pg_main
+
+    ci_yaml = (Path(__file__).resolve().parent.parent / ".chainguard" / "ci.yaml").read_text(encoding="utf-8")
+    assert '"--policy"' not in ci_yaml, ".chainguard/ci.yaml must not hardcode --policy and override base .proofgate.yaml"
+
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            ".proofgate.yaml": "policy: strict\n",
+            "tests/test_item.py": "def test_item():\n    assert 1 == 1\n",
+        },
+    )
+    # Delete test without prod change: passes in evidence (rollout) but blocks in strict
+    (repo / "tests" / "test_item.py").write_text("# empty\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "delete test under strict base policy")
+
+    rc = pg_main(["--repo", str(repo), "--base", base_sha, "--mode", "static", "--format", "json"])
+    assert rc == 1, "Omitting --policy must honor policy: strict from base .proofgate.yaml"
+
+
+def test_v54_mixed_language_pr_missing_go_runtime_returns_inconclusive(tmp_path: Path) -> None:
+    """v5.4: Mixed Python+Go PR with missing `go` runtime returns INCONCLUSIVE (and blocks under fail_on_inconclusive)."""
+    import shutil as _shutil
+    from unittest import mock
+
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            ".proofgate.yaml": "policy: evidence\nfail_on_inconclusive: true\n",
+            "math_lib.py": "def add(a, b):\n    return a + b\n",
+            "tests/test_math.py": "from math_lib import add\ndef test_add():\n    assert add(2, 3) == 5\n",
+            "calc.go": "package main\nfunc Add(a, b int) int { return a + b }\n",
+            "calc_test.go": "package main\nimport \"testing\"\nfunc TestAdd(t *testing.T) { if Add(1, 1) != 2 { t.Fail() } }\n",
+        },
+    )
+    (repo / "math_lib.py").write_text("def add(a, b):\n    return int(a + b)\n", encoding="utf-8")
+    (repo / "tests" / "test_math.py").write_text(
+        "from math_lib import add\ndef test_add():\n    assert add(2, 3) == 5  # untouched logic\n",
+        encoding="utf-8",
+    )
+    (repo / "calc.go").write_text("package main\nfunc Add(a, b int) int { return 0 }\n", encoding="utf-8")
+    (repo / "calc_test.go").write_text("package main\nimport \"testing\"\nfunc TestAdd(t *testing.T) {}\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "mixed python+go pr")
+
+    real_which = _shutil.which
+
+    def _no_go(cmd: str, *args, **kwargs):
+        if cmd == "go":
+            return None
+        return real_which(cmd, *args, **kwargs)
+
+    with mock.patch("oracle.shutil.which", side_effect=_no_go):
+        rep = run_proofgate(repo, mode="all", explicit_base=base_sha, policy=None, default_policy="evidence")
+
+    assert rep.oracle_detail is not None
+    assert rep.oracle_detail.verdict == ReplayVerdict.INCONCLUSIVE.value
+    assert "go" in rep.oracle_detail.reason.lower()
+    assert rep.status == GateStatus.FAILED, "fail_on_inconclusive=true must fail closed when go runtime is missing"
+
+
+def test_v54_mixed_language_pr_missing_npm_runtime_returns_inconclusive(tmp_path: Path) -> None:
+    """v5.4: Mixed Python+JS PR with missing `npm` runtime returns INCONCLUSIVE with nodejs/npm hint."""
+    import shutil as _shutil
+    from unittest import mock
+
+    repo, base_sha = _init_repo(
+        tmp_path,
+        {
+            "math_lib.py": "def add(a, b):\n    return a + b\n",
+            "tests/test_math.py": "from math_lib import add\ndef test_add():\n    assert add(2, 3) == 5\n",
+            "package.json": '{"name": "demo", "scripts": {"test": "jest"}}\n',
+            "util.js": "export function double(x) { return x * 2; }\n",
+            "util.test.js": "test('double', () => { expect(2).toBe(2); });\n",
+        },
+    )
+    (repo / "math_lib.py").write_text("def add(a, b):\n    return int(a + b)\n", encoding="utf-8")
+    (repo / "tests" / "test_math.py").write_text(
+        "from math_lib import add\ndef test_add():\n    assert add(2, 3) == 5  # comment\n",
+        encoding="utf-8",
+    )
+    (repo / "util.js").write_text("export function double(x) { return 0; }\n", encoding="utf-8")
+    (repo / "util.test.js").write_text("test('double', () => {});\n", encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "mixed python+js pr")
+
+    real_which = _shutil.which
+
+    def _no_npm(cmd: str, *args, **kwargs):
+        if cmd == "npm":
+            return None
+        return real_which(cmd, *args, **kwargs)
+
+    with mock.patch("oracle.shutil.which", side_effect=_no_npm):
+        rep = run_proofgate(repo, mode="oracle", explicit_base=base_sha, policy="evidence")
+
+    assert rep.oracle_detail is not None
+    assert rep.oracle_detail.verdict == ReplayVerdict.INCONCLUSIVE.value
+    assert "npm" in rep.oracle_detail.reason.lower()
+    assert "nodejs" in rep.oracle_detail.reason.lower()
+
+
+def test_v54_installer_preserves_unrelated_ci_yaml_and_backs_up_with_force(tmp_path: Path, capsys) -> None:
+    """v5.4: --init writes .chainguard/proofgate.yaml when unrelated ci.yaml exists; --force backs up ci.yaml.bak."""
+    import importlib.util
+
+    exp_file = Path(__file__).resolve().parent.parent / "scripts" / "export_dropin.py"
+    spec = importlib.util.spec_from_file_location("export_dropin_v54", exp_file)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    target = tmp_path / "custom_cg_repo"
+    cg_dir = target / ".chainguard"
+    cg_dir.mkdir(parents=True)
+    original_ci = "version: 1\nchecks:\n  custom-lint:\n    cmd: ['echo', 'custom']\n"
+    (cg_dir / "ci.yaml").write_text(original_ci, encoding="utf-8")
+
+    # 1. Without --force: preserves unrelated ci.yaml and installs side-by-side in proofgate.yaml
+    assert mod.main(["--init", str(target), "--owner", "@vishalkumar9552", "--profile", "enforced"]) == 0
+    out_side = capsys.readouterr().out
+    assert (cg_dir / "ci.yaml").read_text(encoding="utf-8") == original_ci
+    assert (cg_dir / "proofgate.yaml").is_file()
+    assert "proofgate-static" in (cg_dir / "proofgate.yaml").read_text(encoding="utf-8")
+    assert "Preserved existing unrelated .chainguard/ci.yaml" in out_side
+
+    # Doctor recognizes side-by-side .chainguard/proofgate.yaml as locally ready
+    health = mod.check_install_health(target)
+    assert health["local_ready"] is True
+    assert any(".chainguard/proofgate.yaml uses trusted" in msg for msg in health["passed"])
+
+    # 2. With --force: backs up ci.yaml -> ci.yaml.bak and installs ProofGate into ci.yaml
+    assert mod.main(["--init", str(target), "--owner", "@vishalkumar9552", "--profile", "enforced", "--force"]) == 0
+    out_force = capsys.readouterr().out
+    assert (cg_dir / "ci.yaml.bak").is_file()
+    assert (cg_dir / "ci.yaml.bak").read_text(encoding="utf-8") == original_ci
+    assert "proofgate-static" in (cg_dir / "ci.yaml").read_text(encoding="utf-8")
+    assert "ci.yaml.bak" in out_force
+
+
+def test_v54_playground_api_test_has_importorskip_guards() -> None:
+    """v5.4: tests/test_playground_api.py conditionally skips when optional fastapi/httpx are not installed."""
+    src = (Path(__file__).resolve().parent / "test_playground_api.py").read_text(encoding="utf-8")
+    assert 'pytest.importorskip("fastapi"' in src
+    assert 'pytest.importorskip("httpx"' in src

@@ -494,17 +494,48 @@ def _build_execution_plan(
                 runner = "unittest"
             plan.append((runner, py_tests, py_tests[0]))
 
-    if "go" in langs and shutil.which("go"):
+    if "go" in langs:
         go_tests = [t for t in modified_tests if detect_language(t) == "go"]
         if go_tests:
-            plan.append(("go test", ["go", "test", "-json", "./..."], go_tests[0]))
+            if shutil.which("go"):
+                plan.append(("go test", ["go", "test", "-json", "./..."], go_tests[0]))
+            else:
+                plan.append(("go-missing", go_tests, go_tests[0]))
 
-    if "javascript" in langs and (scratch / "package.json").is_file() and shutil.which("npm"):
+    if "javascript" in langs:
         js_tests = [t for t in modified_tests if detect_language(t) == "javascript"]
         if js_tests:
-            plan.append(("npm test", ["npm", "test", "--", "--watchAll=false"], js_tests[0]))
+            if (scratch / "package.json").is_file() and shutil.which("npm"):
+                plan.append(("npm test", ["npm", "test", "--", "--watchAll=false"], js_tests[0]))
+            else:
+                plan.append(("js-missing", js_tests, js_tests[0]))
 
     return plan
+
+
+def _missing_runtime_info(runner_name: str) -> tuple[str, str, str]:
+    """Return (display_runner, missing_module, inconclusive_reason) for a missing-runtime sentinel."""
+    if runner_name == "pytest-missing":
+        return (
+            "pytest",
+            "pytest",
+            "BASE_ORACLE: INCONCLUSIVE — target Python tests use pytest-style module-level functions "
+            "but `pytest` is not installed in this microVM (0 tests executed; refusing silent unittest fallback)."
+            + _wolfi_hint_for_module("pytest"),
+        )
+    if runner_name == "go-missing":
+        return (
+            "go test",
+            "go",
+            "BASE_ORACLE: INCONCLUSIVE — Go test files were modified but the `go` runtime is not installed "
+            "in this microVM. Add `go` to `environment.packages` in `.chainguard/ci.yaml` to enable Base-Oracle Replay.",
+        )
+    return (
+        "npm test",
+        "npm",
+        "BASE_ORACLE: INCONCLUSIVE — JS/TS test files were modified but `npm` (or `package.json`) is unavailable "
+        "in this microVM. Add `nodejs` and `npm` to `environment.packages` in `.chainguard/ci.yaml` to enable Base-Oracle Replay.",
+    )
 
 
 def _choose_runner(scratch: Path, modified_tests: list[str]) -> tuple[str, list[str]] | None:
@@ -1168,6 +1199,12 @@ def _run_multi_adapter_plan(
     failed_tests: list[str] = []
 
     for idx, (runner_name, runner_arg, primary_test) in enumerate(plan):
+        if runner_name in {"pytest-missing", "go-missing", "js-missing"}:
+            disp_runner, _, missing_reason = _missing_runtime_info(runner_name)
+            runners.append(disp_runner)
+            any_inconclusive = True
+            reasons.append(f"{disp_runner}: INCONCLUSIVE ({missing_reason})")
+            continue
         runners.append(runner_name)
         try:
             b_rc, b_out, b_outcomes, b_done, _, b_exec, b_pass, b_fail = _run_single_tree(
@@ -1335,18 +1372,15 @@ def run_base_oracle_replay(
             )
 
         runner_name, runner_arg, primary_test = plan[0]
-        if runner_name == "pytest-missing":
+        if runner_name in {"pytest-missing", "go-missing", "js-missing"}:
+            disp_runner, missing_mod, missing_reason = _missing_runtime_info(runner_name)
             return (
                 OracleResult(
                     status=GateStatus.SKIPPED,
-                    runner="pytest",
+                    runner=disp_runner,
                     verdict=ReplayVerdict.INCONCLUSIVE.value,
-                    missing_module="pytest",
-                    reason=(
-                        "BASE_ORACLE: INCONCLUSIVE — target Python tests use pytest-style module-level functions "
-                        "but `pytest` is not installed in this microVM (0 tests executed; refusing silent unittest fallback)."
-                        + _wolfi_hint_for_module("pytest")
-                    ),
+                    missing_module=missing_mod,
+                    reason=missing_reason,
                 ),
                 [],
             )

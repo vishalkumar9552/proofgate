@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("fastapi", reason="Optional Firedrill playground dependency not installed")
-pytest.importorskip("httpx", reason="Optional Firedrill playground dependency not installed")
+pytest.importorskip("fastapi", reason="Optional Firedrill playground dependency (fastapi) not installed")
+pytest.importorskip("httpx", reason="Optional Firedrill playground dependency (httpx) not installed")
+
 from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parent.parent

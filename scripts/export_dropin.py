@@ -143,9 +143,57 @@ def _render_ci_yaml_with_packages(base_ci_yaml: str, packages: list[str]) -> str
     return updated if count else base_ci_yaml
 
 
+def _is_proofgate_workflow(text: str) -> bool:
+    """Return True if a Chainguard workflow YAML already belongs to ProofGate."""
+    return "proofgate-static" in text or "proofgate.py" in text
+
+
+def _write_workflow_yaml(
+    target_chainguard_dir: Path,
+    ci_text: str,
+    *,
+    force: bool = False,
+) -> tuple[Path, Path | None, str]:
+    """Install ProofGate workflow non-destructively when an unrelated .chainguard/ci.yaml exists.
+
+    - If .chainguard/ci.yaml does not exist or is already a ProofGate workflow: write ci.yaml.
+    - If an unrelated .chainguard/ci.yaml exists and force=False: preserve ci.yaml and write
+      ProofGate side-by-side to .chainguard/proofgate.yaml.
+    - If an unrelated .chainguard/ci.yaml exists and force=True: back up ci.yaml to ci.yaml.bak
+      before writing ProofGate to ci.yaml.
+    """
+    ci_dest = target_chainguard_dir / "ci.yaml"
+    pg_dest = target_chainguard_dir / "proofgate.yaml"
+
+    if ci_dest.is_file():
+        existing = ci_dest.read_text(encoding="utf-8", errors="replace")
+        if not _is_proofgate_workflow(existing):
+            if not force:
+                pg_dest.write_text(ci_text, encoding="utf-8")
+                notice = (
+                    "Preserved existing unrelated .chainguard/ci.yaml; installed ProofGate workflow "
+                    "side-by-side at .chainguard/proofgate.yaml (pass --force to replace ci.yaml with a .bak backup)."
+                )
+                return pg_dest, None, notice
+            bak_dest = target_chainguard_dir / "ci.yaml.bak"
+            shutil.copy2(ci_dest, bak_dest)
+            ci_dest.write_text(ci_text, encoding="utf-8")
+            notice = (
+                f"Backed up existing unrelated .chainguard/ci.yaml to {bak_dest.name} "
+                "and installed ProofGate workflow at .chainguard/ci.yaml."
+            )
+            return ci_dest, bak_dest, notice
+
+    ci_dest.write_text(ci_text, encoding="utf-8")
+    return ci_dest, None, ""
+
+
 def export_single_folder_dropin(
     target_chainguard_dir: Path,
     packages: list[str] | None = None,
+    *,
+    force: bool = False,
+    _meta: dict[str, str] | None = None,
 ) -> Path:
     src_ci = REPO_ROOT / ".chainguard" / "ci.yaml"
     src_engine = REPO_ROOT / ".proofgate"
@@ -156,7 +204,11 @@ def export_single_folder_dropin(
     ci_text = src_ci.read_text(encoding="utf-8")
     if packages:
         ci_text = _render_ci_yaml_with_packages(ci_text, packages)
-    (target_chainguard_dir / "ci.yaml").write_text(ci_text, encoding="utf-8")
+    wf_path, bak_path, wf_notice = _write_workflow_yaml(target_chainguard_dir, ci_text, force=force)
+    if _meta is not None:
+        _meta["workflow_file"] = str(wf_path)
+        _meta["workflow_backup"] = str(bak_path) if bak_path else ""
+        _meta["workflow_notice"] = wf_notice
 
     dest_engine = target_chainguard_dir / "proofgate"
     if dest_engine.exists():
@@ -249,11 +301,20 @@ def init_repo_dropin(
 ) -> dict[str, object]:
     """Initialize a target repository with single-folder `.chainguard/` + detected Wolfi packages."""
     packages = detect_wolfi_packages(target_repo)
-    cg_dir = export_single_folder_dropin(target_repo / ".chainguard", packages=packages)
+    wf_meta: dict[str, str] = {}
+    cg_dir = export_single_folder_dropin(
+        target_repo / ".chainguard",
+        packages=packages,
+        force=force,
+        _meta=wf_meta,
+    )
     codeowners_path = _ensure_codeowners(target_repo, owner) if owner else None
     cfg_path, active_profile, conflict, warning = _write_profile_yaml(target_repo, profile, force=force)
     return {
         "chainguard_dir": str(cg_dir),
+        "workflow_file": wf_meta.get("workflow_file", str(cg_dir / "ci.yaml")),
+        "workflow_backup": wf_meta.get("workflow_backup", ""),
+        "workflow_notice": wf_meta.get("workflow_notice", ""),
         "packages": packages,
         "codeowners": str(codeowners_path) if codeowners_path else "",
         "profile": active_profile,
@@ -275,14 +336,22 @@ def check_install_health(target_repo: Path) -> dict[str, object]:
     warnings: list[str] = []
 
     ci_yaml = target_repo / ".chainguard" / "ci.yaml"
-    if ci_yaml.is_file():
-        ci_text = ci_yaml.read_text(encoding="utf-8", errors="replace")
-        if "git" in ci_text and "archive" in ci_text and "-I" in ci_text:
-            checks_passed.append(".chainguard/ci.yaml uses trusted git-archive + python3 -I bootstrap.")
+    pg_yaml = target_repo / ".chainguard" / "proofgate.yaml"
+    wf_candidates = [wf for wf in (pg_yaml, ci_yaml) if wf.is_file()]
+    if wf_candidates:
+        trusted_wf = None
+        for wf in wf_candidates:
+            wf_text = wf.read_text(encoding="utf-8", errors="replace")
+            if "git" in wf_text and "archive" in wf_text and "-I" in wf_text and _is_proofgate_workflow(wf_text):
+                trusted_wf = wf
+                break
+        if trusted_wf is not None:
+            rel_wf = f".chainguard/{trusted_wf.name}"
+            checks_passed.append(f"{rel_wf} uses trusted git-archive + python3 -I bootstrap.")
         else:
             warnings.append("INSECURE CONFIG: .chainguard/ci.yaml does not appear to bootstrap via git archive + python3 -I.")
     else:
-        warnings.append("INSECURE CONFIG: Missing .chainguard/ci.yaml workflow.")
+        warnings.append("INSECURE CONFIG: Missing .chainguard/ci.yaml (or .chainguard/proofgate.yaml) workflow.")
 
     has_engine = (
         (target_repo / ".chainguard" / "proofgate" / "proofgate.py").is_file()
@@ -370,6 +439,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.init:
         res = init_repo_dropin(Path(args.init).resolve(), owner=args.owner, profile=args.profile, force=args.force)
         print(f"Initialized ProofGate drop-in in: {res['chainguard_dir']}")
+        print(f"Workflow file: {res['workflow_file']}")
+        if res["workflow_notice"]:
+            print(res["workflow_notice"])
         print(f"Detected Wolfi packages: {', '.join(res['packages'])}")
         if res["profile_warning"]:
             print(res["profile_warning"])

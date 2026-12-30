@@ -26,7 +26,7 @@ checks:
         d = tempfile.mkdtemp(prefix="pg-base-", dir="/var/tmp");
         raw = subprocess.check_output(["git", "archive", "--format=tar", base, pkg]);
         tarfile.open(fileobj=io.BytesIO(raw)).extractall(d);
-        raise SystemExit(subprocess.call([sys.executable, "-I", os.path.join(d, pkg, "proofgate.py"), "--mode", "static", "--policy", "evidence", "--format", "chainguard"]))
+        raise SystemExit(subprocess.call([sys.executable, "-I", os.path.join(d, pkg, "proofgate.py"), "--mode", "static", "--format", "chainguard"]))
     timeout: 3m
     vars:
       PR_BODY: "${{ context.github.pull_request.body }}"
@@ -50,7 +50,7 @@ checks:
         d = tempfile.mkdtemp(prefix="pg-base-", dir="/var/tmp");
         raw = subprocess.check_output(["git", "archive", "--format=tar", base, pkg]);
         tarfile.open(fileobj=io.BytesIO(raw)).extractall(d);
-        raise SystemExit(subprocess.call([sys.executable, "-I", os.path.join(d, pkg, "proofgate.py"), "--mode", "all", "--policy", "evidence", "--format", "chainguard"]))
+        raise SystemExit(subprocess.call([sys.executable, "-I", os.path.join(d, pkg, "proofgate.py"), "--mode", "all", "--format", "chainguard"]))
     timeout: 5m
     vars:
       TMPDIR: /var/tmp
