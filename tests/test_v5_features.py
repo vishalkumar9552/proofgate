@@ -2000,3 +2000,49 @@ def test_v573_bench_gate2_latency_supports_external_local_repo_and_markdown_outp
     md = mod._format_markdown_table([result])
     assert "| `sample-ext-repo` |" in md
     assert "`core_mod.py` + `tests/test_core_a.py`" in md
+
+
+def test_v574_src_layout_examples_skip_and_base_trace_baseline(tmp_path: Path) -> None:
+    """v5.7.4: src/ layout resolves, examples/ is skipped in full discovery, and pre-existing base trace reset does not false-positive."""
+    from git_diff import get_changed_files
+    from oracle import _discover_all_python_tests, run_base_oracle_replay
+
+    repo = tmp_path / "src-layout-repo"
+    (repo / "src" / "mypkg").mkdir(parents=True)
+    (repo / "tests").mkdir(parents=True)
+    (repo / "examples" / "demo" / "tests").mkdir(parents=True)
+    (repo / "src" / "mypkg" / "__init__.py").write_text("", encoding="utf-8")
+    (repo / "src" / "mypkg" / "math_ops.py").write_text("def add(a: int, b: int) -> int:\n    return a + b\n", encoding="utf-8")
+    (repo / "tests" / "test_math_ops.py").write_text(
+        "import sys\nfrom mypkg.math_ops import add\n\ndef test_add_resets_trace_in_base() -> None:\n    sys.settrace(None)\n    assert add(2, 3) == 5\n",
+        encoding="utf-8",
+    )
+    (repo / "examples" / "demo" / "tests" / "test_example_only.py").write_text(
+        "import nonexistent_example_dep\ndef test_ex() -> None:\n    assert True\n",
+        encoding="utf-8",
+    )
+
+    discovered = _discover_all_python_tests(repo)
+    assert "tests/test_math_ops.py" in discovered
+    assert all("examples/" not in p for p in discovered)
+
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.name", "Test")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "base")
+    base_sha = _git(repo, "rev-parse", "HEAD")
+
+    # Clean refactor in src/mypkg/math_ops.py + tests/test_math_ops.py
+    (repo / "src" / "mypkg" / "math_ops.py").write_text("def add(a: int, b: int) -> int:\n    return b + a\n", encoding="utf-8")
+    (repo / "tests" / "test_math_ops.py").write_text(
+        "import sys\nfrom mypkg.math_ops import add\n\ndef test_add_resets_trace_in_base() -> None:\n    sys.settrace(None)\n    assert add(2, 3) == 5  # refactor\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", "head")
+
+    changed = get_changed_files(repo, base_sha)
+    res, _ = run_base_oracle_replay(repo, base_sha, changed, oracle_scope="full")
+    assert res.verdict == "WARN_NO_REGRESSION", f"Unexpected verdict: {res.verdict} ({res.reason})"
+    assert res.tests_executed == 1

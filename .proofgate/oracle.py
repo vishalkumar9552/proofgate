@@ -125,7 +125,10 @@ def _proofgate_bootstrap():
             _flush_records()
             return 1
 
-    # Append (do not prepend) untrusted repo root after trusted frameworks are loaded.
+    # Append (do not prepend) untrusted repo root (and src/ layout if present) after trusted frameworks are loaded.
+    _src_dir = os.path.join(_work_dir, "src")
+    if os.path.isdir(_src_dir) and _src_dir not in sys.path:
+        sys.path.append(_src_dir)
     if _work_dir not in sys.path:
         sys.path.append(_work_dir)
 
@@ -158,10 +161,21 @@ def _proofgate_bootstrap():
             except SyntaxError:
                 pass
 
+    _EMPTY_LINES = frozenset()
+    _assert_line_cache = {}
+
     def _trace_plain_asserts(frame, event, arg):
+        if event == "call":
+            _co_file = frame.f_code.co_filename
+            _alines = _assert_line_cache.get(_co_file)
+            if _alines is None:
+                _alines = _assert_line_map.get(os.path.realpath(_co_file), _EMPTY_LINES)
+                _assert_line_cache[_co_file] = _alines
+            if not _alines:
+                return None
+            return _trace_plain_asserts
         if event == "line":
-            _fname = os.path.realpath(frame.f_code.co_filename)
-            _alines = _assert_line_map.get(_fname)
+            _alines = _assert_line_cache.get(frame.f_code.co_filename)
             if _alines and frame.f_lineno in _alines:
                 _assert_counter[0] += 1
         return _trace_plain_asserts
@@ -573,7 +587,7 @@ def _discover_impacted_python_tests(
 
 def _discover_all_python_tests(tree_root: Path) -> list[str]:
     """Discover all Python test files in a tree for `oracle_scope: full` replay."""
-    skip_dirs = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".proofgate", ".chainguard"}
+    skip_dirs = {".git", ".venv", "venv", "node_modules", "__pycache__", ".pytest_cache", ".proofgate", ".chainguard", "examples", "docs", "build", "dist"}
     found: list[str] = []
     for root, dirs, files in os.walk(tree_root):
         dirs[:] = [d for d in sorted(dirs) if d not in skip_dirs]
@@ -1758,8 +1772,9 @@ def run_base_oracle_replay(
         # 1. Calibration run on isolated base_tree
         try:
             base_expected_nodeids = _collect_base_pytest_nodeids(base_tree, runner_arg) if runner_name == "pytest" else None
+            base_tampered: list[str] = []
             if is_python:
-                base_rc, base_out, base_outcomes, base_completed, _ = _run_python_nonce_collector(
+                base_rc, base_out, base_outcomes, base_completed, base_tampered = _run_python_nonce_collector(
                     base_tree, base_scratch, "base", runner_name, runner_arg, expected_nodeids=base_expected_nodeids
                 )
                 base_exec = len(base_outcomes)
@@ -1888,6 +1903,10 @@ def run_base_oracle_replay(
         head_tail = "\n".join(head_out.splitlines()[-25:])
 
         # 3a. Runtime Assertion-Tamper Guard (monkeypatched unittest.TestCase.assertEqual etc.)
+        # If the unmodified base test suite itself already cleared sys.settrace(), do not false-positive
+        # on trace_disabled in head; always block new head-only trace_disabled or any assert-method tampering.
+        if "trace_disabled" in base_tampered:
+            head_tampered = [t for t in head_tampered if t != "trace_disabled"]
         if head_tampered:
             finding = Finding(
                 rule_id=RuleCode.BASE_ORACLE_MISMATCH.value,

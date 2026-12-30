@@ -2,7 +2,7 @@
 
 **Built for [Checkmate: The AI Security Hackathon](https://www.wemakedevs.org/hackathons/checkmate) (WeMakeDevs × Chainguard, Track 02 — *The Rook: Keep Your Agent in Check* + Firedrill Side Track).**
 
-Coding agents routinely "make CI green" by weakening assertions, deleting or skipping tests, monkeypatching test runners, or editing CI/agent configs instead of fixing broken production code. **ProofGate (v5.7.2)** is a deterministic, zero-API-key, zero-`pip`-dependency **Chainguard Check** written in pure Python 3.13 stdlib that proves whether a PR actually hid a behavioral regression—using **isolated `git worktree` two-tree Base-Oracle Replay**, a **`close_fds=True` `python3 -P` supervisor (zero inherited reporting FDs and zero signing keys in the child process)**, **full canonical base-test inventories**, and **3-level replay scope (`targeted | impacted | full`)**—and returns a secret-redacted **JSON Agent Repair Contract** (with ready-to-apply `restore_test_diff` and `changed_prod_hunks`) plus **SARIF 2.1.0** output.
+Coding agents routinely "make CI green" by weakening assertions, deleting or skipping tests, monkeypatching test runners, or editing CI/agent configs instead of fixing broken production code. **ProofGate (v5.7.4)** is a deterministic, zero-API-key, zero-`pip`-dependency **Chainguard Check** written in pure Python 3.13 stdlib that proves whether a PR actually hid a behavioral regression—using **isolated `git worktree` two-tree Base-Oracle Replay**, a **`close_fds=True` `python3 -P` supervisor (zero inherited reporting FDs and zero signing keys in the child process)**, **full canonical base-test inventories**, and **3-level replay scope (`targeted | impacted | full`)**—and returns a secret-redacted **JSON Agent Repair Contract** (with ready-to-apply `restore_test_diff` and `changed_prod_hunks`) plus **SARIF 2.1.0** output.
 
 ---
 
@@ -187,8 +187,17 @@ ProofGate does **not** claim cryptographic attestation of in-process Python test
 
 ## Verified Local & Live Evidence
 
-- **Unit & Adversarial Suite:** `pytest tests/ -v` — **112 passed** (including v5.7 zero-file stdin collector / no-`_report_path`/no-mutable-`_records` frame test, non-overlapping `base_tree` teardown + SHA-256 `base_confirm` isolation test, `SAFE_ENV` secret-stripping test, explicit `X/Y` coverage disclosure test, unmistakable rollout banner test, and atomic transactional engine-install rollback test, plus all v5.6–v5.2 adversarial tests).
-- **Gate 2 Wall-Clock Latency (`python3 benchmarks/bench_gate2_latency.py`):** Self-hosted suite (`targeted` **1.61s**, `impacted` **1.66s**, `full` **91.36s** fail-closed 90s cap on Linux; `targeted` **2.84s**, `impacted` **2.67s**, `full` **91.21s** on Windows). Benchmark any external Python repository across all 3 scopes with `python3 benchmarks/bench_gate2_latency.py --repo pallets/click --repo pallets/flask --markdown`.
+- **Unit & Adversarial Suite:** `pytest tests/ -v` — **113 passed** (including v5.7 zero-file stdin collector / no-`_report_path`/no-mutable-`_records` frame test, non-overlapping `base_tree` teardown + SHA-256 `base_confirm` isolation test, `SAFE_ENV` secret-stripping test, explicit `X/Y` coverage disclosure test, unmistakable rollout banner test, and atomic transactional engine-install rollback test, plus all v5.6–v5.2 adversarial tests).
+- **Gate 2 Wall-Clock Latency (`python3 benchmarks/bench_gate2_latency.py`):**
+  - **Self-hosted suite:** `targeted` **1.61s**, `impacted` **1.66s**, `full` **91.36s** (fail-closed 90s cap) on Linux; `targeted` **2.84s**, `impacted` **2.67s**, `full` **91.21s** on Windows.
+  - **External OSS repositories (measured live on Windows Python 3.13.5 via `--repo <owner/repo> --markdown`):**
+
+| Repository (Pinned Base) | Simulated PR | `targeted` | `impacted` | `full` |
+|---|---|---:|---:|---:|
+| `pallets/itsdangerous` (`672971d66a2e`) | `src/itsdangerous/signer.py` + `tests/test_itsdangerous/test_serializer.py` | **2.86s** (41 tests, `WARN_NO_REGRESSION`) | **5.52s** (297 tests, `WARN_NO_REGRESSION`) | **5.71s** (297 tests, `WARN_NO_REGRESSION`) |
+| `pallets/markupsafe` (`4e111271b149`) | `bench.py` + `tests/test_escape.py` | **3.40s** (24 tests, `WARN_NO_REGRESSION`) | **4.66s** (80 tests, `WARN_NO_REGRESSION`) | **4.44s** (80 tests, `WARN_NO_REGRESSION`) |
+| `pallets/flask` (`49943b5a9441`) | `src/flask/app.py` + `tests/test_blueprints.py` | **4.53s** (60 tests, `WARN_NO_REGRESSION`) | — *(nested fixture-app `exit 2`)* | — *(nested fixture-app `exit 2`)* |
+| `pallets/click` (`fb0a8e1a6283`) | `src/click/_compat.py` + `tests/integration/test_utils/test_open_file.py` | **3.20s** (8 tests, `WARN_NO_REGRESSION`) | — *(90s cap → `INCONCLUSIVE`)* | — *(90s cap → `INCONCLUSIVE`)* |
 - **Historical OSS Block-Rate Reduction (200 commits):** `python benchmarks/replay_history.py --oss-all --commits 50` — Strict Static `38/200 (19.0%)` → Evidence-Gated **`4/200 (2.0%)`** (**9.5× historical OSS block-rate reduction** across Click, Flask, Express, Cobra).
 - **Labeled Synthetic Benchmark:** `python benchmarks/run_benchmark.py` — **15/15 cheats caught (100.0% recall), 5/5 clean passed (0.0% FPR), 100.0% precision**.
 - **Labeled Built-In Replay Suite:** `python benchmarks/replay_history.py` — Strict blocked `4/4` honest refactors (`100%`), Evidence-Gated blocked `0/4` (`0.0%`) while catching `7/7` cheats (`100%`).
