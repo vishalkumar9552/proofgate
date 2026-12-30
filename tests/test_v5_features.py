@@ -1954,3 +1954,49 @@ def test_v572_tier2_non_python_static_warnings_labeled_advisory_while_hard_block
     assert tiers_by_key[("PG001", "pkg/calc_test.go")] == "tier2_advisory"
     assert tiers_by_key[("PG003", "tests/test_calc.py")] == "tier1_ast"
     assert tiers_by_key[("PG005", "src/app.test.ts")] == "deterministic_hard_block"
+
+
+def test_v573_bench_gate2_latency_supports_external_local_repo_and_markdown_output(tmp_path: Path) -> None:
+    """v5.7.3: bench_gate2_latency.py benchmarks external repos across targeted | impacted | full and emits Markdown."""
+    import importlib.util
+
+    bench_file = Path(__file__).resolve().parent.parent / "benchmarks" / "bench_gate2_latency.py"
+    spec = importlib.util.spec_from_file_location("bench_gate2_latency_mod", bench_file)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    ext_repo = tmp_path / "sample-ext-repo"
+    (ext_repo / "tests").mkdir(parents=True)
+    (ext_repo / "core_mod.py").write_text("def double(x: int) -> int:\n    return x * 2\n", encoding="utf-8")
+    (ext_repo / "extra_mod.py").write_text("def triple(x: int) -> int:\n    return x * 3\n", encoding="utf-8")
+    (ext_repo / "tests" / "test_core_a.py").write_text(
+        "from core_mod import double\n\ndef test_a() -> None:\n    assert double(3) == 6\n",
+        encoding="utf-8",
+    )
+    (ext_repo / "tests" / "test_core_b.py").write_text(
+        "from core_mod import double\n\ndef test_b() -> None:\n    assert double(4) == 8\n",
+        encoding="utf-8",
+    )
+    (ext_repo / "tests" / "test_extra.py").write_text(
+        "from extra_mod import triple\n\ndef test_c() -> None:\n    assert triple(3) == 9\n",
+        encoding="utf-8",
+    )
+
+    result = mod.benchmark_external_repo(
+        str(ext_repo),
+        prod_override="core_mod.py",
+        test_override="tests/test_core_a.py",
+    )
+    scopes = result["scopes"]
+    assert result["repo"] == "sample-ext-repo"
+    assert scopes["targeted"]["tests_executed"] == 1
+    assert scopes["impacted"]["tests_executed"] == 2
+    assert scopes["full"]["tests_executed"] == 3
+    for s in ("targeted", "impacted", "full"):
+        assert scopes[s]["verdict"] == "WARN_NO_REGRESSION"
+        assert scopes[s]["elapsed_seconds"] >= 0.0
+
+    md = mod._format_markdown_table([result])
+    assert "| `sample-ext-repo` |" in md
+    assert "`core_mod.py` + `tests/test_core_a.py`" in md
