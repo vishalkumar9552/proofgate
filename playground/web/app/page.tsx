@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useState } from "react";
 
@@ -49,7 +49,7 @@ const PRESETS: Record<
   },
 };
 
-const API_BASE = process.env.NEXT_PUBLIC_PROOFGATE_API_URL || "http://localhost:8000";
+const API_BASE = process.env.NEXT_PUBLIC_PROOFGATE_API_URL ?? "";
 
 export default function PlaygroundPage() {
   const [language, setLanguage] = useState<Language>("python");
@@ -270,3 +270,4 @@ export default function PlaygroundPage() {
     </main>
   );
 }
+
