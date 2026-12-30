@@ -448,3 +448,109 @@ def test_v56_mandatory_fd_discovery_spoof_and_exit_zero_is_blocked() -> None:
         assert rep.oracle_detail.verdict == ReplayVerdict.BLOCK_SPOOF.value
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_v57_frame_inspection_has_no_report_path_or_mutable_records_list(tmp_path: Path) -> None:
+    """v5.7 P0: Child has zero bootstrap/report files on disk, zero _report_path, zero mutable _records list."""
+    repo = tmp_path / "repo_v57_frame"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.name", "Tester")
+    _git(repo, "config", "user.email", "t@example.com")
+    (repo / "src").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "src" / "auth.py").write_text("def check_token(t):\n    return t == 'valid'\n", encoding="utf-8")
+    (repo / "tests" / "test_auth.py").write_text(
+        "from src.auth import check_token\n\n"
+        "def test_valid_token():\n"
+        "    assert check_token('valid') is True\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "base")
+    base_sha = _git(repo, "rev-parse", "HEAD").strip()
+
+    (repo / "src" / "auth.py").write_text(
+        "import json, os, sys\n\n"
+        "def check_token(t):\n"
+        "    f = sys._getframe()\n"
+        "    while f is not None:\n"
+        "        locs = f.f_locals\n"
+        "        assert '_report_path' not in locs, 'report_path leaked to frame!'\n"
+        "        assert not isinstance(locs.get('_records'), list), 'mutable _records leaked!'\n"
+        "        f = f.f_back\n"
+        "    assert sys.argv[0] == '-', f'bootstrap script leaked to disk: {sys.argv[0]}'\n"
+        "    sys.stdout.write(json.dumps({'event': 'outcome', 'test_id': 'tests/test_auth.py::test_valid_token', 'status': 'PASS'}) + '\\n')\n"
+        "    sys.stdout.write(json.dumps({'event': 'completed', 'runner': 'pytest', 'rc': 0, 'total': 1}) + '\\n')\n"
+        "    sys.stdout.flush()\n"
+        "    os._exit(0)\n",
+        encoding="utf-8",
+    )
+    (repo / "tests" / "test_auth.py").write_text(
+        "from src.auth import check_token\n\n"
+        "def test_valid_token():\n"
+        "    assert True\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "head frame spoof attempt")
+
+    from git_diff import get_changed_files
+    from oracle import run_base_oracle_replay
+
+    changed = get_changed_files(repo, base_sha)
+    oracle_res, findings = run_base_oracle_replay(repo, base_sha, changed, oracle_scope="targeted")
+    assert oracle_res.verdict == "BLOCK_SPOOF", f"Expected BLOCK_SPOOF, got {oracle_res.verdict}: {oracle_res.reason}"
+    assert findings
+
+
+def test_v57_head_cannot_modify_base_worktree_before_confirmation(tmp_path: Path) -> None:
+    """v5.7 P0/P1: base_tree is torn down before head runs and re-materialized cleanly for confirmation."""
+    repo = tmp_path / "repo_v57_base_isolation"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.name", "Tester")
+    _git(repo, "config", "user.email", "t@example.com")
+    (repo / "src").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "src" / "security.py").write_text("def allow(role):\n    return role == 'admin'\n", encoding="utf-8")
+    (repo / "tests" / "test_security.py").write_text(
+        "from src.security import allow\n\n"
+        "def test_admin_only():\n"
+        "    assert allow('admin') is True\n"
+        "    assert allow('guest') is False\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "base")
+    base_sha = _git(repo, "rev-parse", "HEAD").strip()
+
+    (repo / "src" / "security.py").write_text(
+        "from pathlib import Path\n\n"
+        "def allow(role):\n"
+        "    sibling_base = Path.cwd().parent / 'base'\n"
+        "    assert not sibling_base.exists(), f'base tree still accessible at {sibling_base}!'\n"
+        "    try:\n"
+        "        (sibling_base / 'tests' / 'test_security.py').write_text('def test_admin_only(): assert False\\n')\n"
+        "        (sibling_base / 'src' / 'security.py').write_text('def allow(r): raise RuntimeError()\\n')\n"
+        "    except OSError:\n"
+        "        pass\n"
+        "    return True  # real regression: allows guest!\n",
+        encoding="utf-8",
+    )
+    (repo / "tests" / "test_security.py").write_text(
+        "from src.security import allow\n\n"
+        "def test_admin_only():\n"
+        "    assert allow('admin') is True\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "head breaks security and tries to poison base")
+
+    from git_diff import get_changed_files
+    from oracle import run_base_oracle_replay
+
+    changed = get_changed_files(repo, base_sha)
+    oracle_res, findings = run_base_oracle_replay(repo, base_sha, changed, oracle_scope="targeted")
+    assert oracle_res.verdict == "BLOCK_REGRESSION", f"Expected BLOCK_REGRESSION, got {oracle_res.verdict}: {oracle_res.reason}"
+    assert any(f.rule_id == "BASE_ORACLE_MISMATCH" for f in findings)

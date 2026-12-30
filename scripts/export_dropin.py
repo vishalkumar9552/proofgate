@@ -12,6 +12,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
+import os
+import secrets
 import json
 import re
 import shutil
@@ -188,6 +191,61 @@ def _write_workflow_yaml(
     return ci_dest, None, ""
 
 
+REQUIRED_ENGINE_FILES = (
+    "proofgate.py",
+    "oracle.py",
+    "reporter.py",
+    "verdict.py",
+    "config_guard.py",
+    "models.py",
+    "git_diff.py",
+)
+
+
+def _install_engine_atomically(src_engine: Path, dest_engine: Path) -> dict[str, str]:
+    """Transactionally stage, validate, hash, and atomically swap ProofGate engine directory.
+
+    If replacement fails at any step, automatically restores the previous engine backup.
+    """
+    parent = dest_engine.parent
+    parent.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_hex(6)
+    staging_dir = parent / f".proofgate-staging-{token}"
+    backup_dir = parent / f".proofgate-backup-{token}"
+
+    try:
+        shutil.copytree(
+            src_engine,
+            staging_dir,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache"),
+        )
+        for req in REQUIRED_ENGINE_FILES:
+            if not (staging_dir / req).is_file():
+                raise RuntimeError(f"Staged ProofGate engine missing required file: {req}")
+
+        hashes: dict[str, str] = {}
+        for py_file in sorted(staging_dir.rglob("*.py")):
+            rel = py_file.relative_to(staging_dir).as_posix()
+            hashes[rel] = hashlib.sha256(py_file.read_bytes()).hexdigest()
+
+        had_existing = dest_engine.exists()
+        if had_existing:
+            os.replace(dest_engine, backup_dir)
+        try:
+            os.replace(staging_dir, dest_engine)
+        except Exception:
+            if had_existing and backup_dir.exists() and not dest_engine.exists():
+                os.replace(backup_dir, dest_engine)
+            raise
+
+        if backup_dir.exists():
+            shutil.rmtree(backup_dir, ignore_errors=True)
+        return hashes
+    finally:
+        if staging_dir.exists():
+            shutil.rmtree(staging_dir, ignore_errors=True)
+
+
 def export_single_folder_dropin(
     target_chainguard_dir: Path,
     packages: list[str] | None = None,
@@ -211,13 +269,9 @@ def export_single_folder_dropin(
         _meta["workflow_notice"] = wf_notice
 
     dest_engine = target_chainguard_dir / "proofgate"
-    if dest_engine.exists():
-        shutil.rmtree(dest_engine)
-    shutil.copytree(
-        src_engine,
-        dest_engine,
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache"),
-    )
+    hashes = _install_engine_atomically(src_engine, dest_engine)
+    if _meta is not None:
+        _meta["engine_file_count"] = str(len(hashes))
     return target_chainguard_dir
 
 
@@ -446,6 +500,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Detected Wolfi packages: {', '.join(res['packages'])}")
         if res["profile_warning"]:
             print(res["profile_warning"])
+        active_prof = str(res["profile"]).upper()
+        print(f"Selected profile: {active_prof}")
+        if res["profile"] == "rollout":
+            print("Security enforcement: DISABLED FOR INCONCLUSIVE RESULTS")
+            print("Production recommendation: ENFORCED (--profile enforced)")
+        else:
+            print("Security enforcement: FAIL-CLOSED (fail_on_inconclusive=true, block_test_only_deletions=true, oracle_scope=impacted)")
         print(f"Active policy profile ({res['profile']}): {res['proofgate_yaml']}")
         if res["codeowners"]:
             print(f"Updated CODEOWNERS: {res['codeowners']}")

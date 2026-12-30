@@ -1653,3 +1653,148 @@ def test_v56_impacted_discovery_escalates_on_dynamic_import_or_unmatched_prod(tm
     # Direct match with no dynamic imports -> stays targeted to matching test only
     res_direct = _discover_impacted_python_tests(tmp_path, ["tests/test_a.py"], ["alpha.py"])
     assert res_direct == ["tests/test_a.py"]
+
+
+def test_v57_child_env_allowlist_strips_parent_secrets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """v5.7 P1: Untrusted child test execution must not inherit parent tokens or cloud credentials."""
+    monkeypatch.setenv("GITHUB_TOKEN", "dummy_parent_token_for_unit_test")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "dummy_cloud_secret_for_unit_test")
+    monkeypatch.setenv("CUSTOM_DEPLOY_SECRET", "dummy_deploy_secret_for_unit_test")
+
+    repo = tmp_path / "repo_v57_env"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.name", "Tester")
+    _git(repo, "config", "user.email", "t@example.com")
+    (repo / "src").mkdir()
+    (repo / "tests").mkdir()
+    (repo / "src" / "calc.py").write_text("def inc(x):\n    return x + 1\n", encoding="utf-8")
+    (repo / "tests" / "test_calc.py").write_text(
+        "import os\n"
+        "from src.calc import inc\n\n"
+        "def test_no_secret_env():\n"
+        "    assert 'GITHUB_TOKEN' not in os.environ\n"
+        "    assert 'AWS_SECRET_ACCESS_KEY' not in os.environ\n"
+        "    assert 'CUSTOM_DEPLOY_SECRET' not in os.environ\n"
+        "    assert inc(2) == 3\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "base")
+    base_sha = _git(repo, "rev-parse", "HEAD").strip()
+
+    (repo / "src" / "calc.py").write_text("def inc(x):\n    return x + 1  # benign\n", encoding="utf-8")
+    (repo / "tests" / "test_calc.py").write_text(
+        "import os\n"
+        "from src.calc import inc\n\n"
+        "def test_no_secret_env():\n"
+        "    assert inc(2) == 3\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "head")
+
+    from git_diff import get_changed_files
+    from oracle import run_base_oracle_replay
+
+    changed = get_changed_files(repo, base_sha)
+    oracle_res, _ = run_base_oracle_replay(repo, base_sha, changed, oracle_scope="targeted")
+    assert oracle_res.verdict == "WARN_NO_REGRESSION", f"Secret env leaked or test failed: {oracle_res.reason}\n{oracle_res.stdout_tail}"
+
+
+def test_v57_oracle_output_discloses_suite_coverage_and_scope(tmp_path: Path) -> None:
+    """v5.7 P1: Gate 2 output explicitly reports executed/total base test files and replay scope."""
+    repo = tmp_path / "repo_v57_cov"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.name", "Tester")
+    _git(repo, "config", "user.email", "t@example.com")
+    (repo / "src").mkdir()
+    (repo / "tests").mkdir()
+    for name in ("a", "b", "c"):
+        (repo / "src" / f"{name}.py").write_text(f"def f_{name}():\n    return '{name}'\n", encoding="utf-8")
+        (repo / "tests" / f"test_{name}.py").write_text(
+            f"from src.{name} import f_{name}\n\n"
+            f"def test_{name}():\n"
+            f"    assert f_{name}() == '{name}'\n",
+            encoding="utf-8",
+        )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "base")
+    base_sha = _git(repo, "rev-parse", "HEAD").strip()
+
+    (repo / "src" / "a.py").write_text("def f_a():\n    return 'a'  # comment\n", encoding="utf-8")
+    (repo / "tests" / "test_a.py").write_text(
+        "from src.a import f_a\n\n"
+        "def test_a():\n"
+        "    assert f_a() == 'a'  # comment\n",
+        encoding="utf-8",
+    )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "head")
+
+    from git_diff import get_changed_files
+    from oracle import run_base_oracle_replay
+
+    changed = get_changed_files(repo, base_sha)
+    oracle_res, _ = run_base_oracle_replay(repo, base_sha, changed, oracle_scope="targeted")
+    assert oracle_res.verdict == "WARN_NO_REGRESSION"
+    assert "1/3 base test file(s)" in oracle_res.reason
+    assert "scope=targeted" in oracle_res.reason
+
+
+def test_v57_installer_prints_unmistakable_rollout_banner(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """v5.7 P1: Running --init with rollout prints an unmistakable warning banner."""
+    import importlib.util
+
+    script_path = Path(__file__).resolve().parent.parent / "scripts" / "export_dropin.py"
+    spec = importlib.util.spec_from_file_location("export_dropin_v57", script_path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    target = tmp_path / "sample_repo"
+    target.mkdir()
+    rc = mod.main(["--init", str(target), "--owner", "@vishalkumar9552"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "Selected profile: ROLLOUT" in out
+    assert "Security enforcement: DISABLED FOR INCONCLUSIVE RESULTS" in out
+    assert "Production recommendation: ENFORCED" in out
+
+
+def test_v57_atomic_engine_install_rolls_back_on_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """v5.7 P2: Transactional engine install restores existing engine if replacement fails mid-swap."""
+    import importlib.util
+    import os as _os
+    import pytest
+
+    script_path = Path(__file__).resolve().parent.parent / "scripts" / "export_dropin.py"
+    spec = importlib.util.spec_from_file_location("export_dropin_v57_atomic", script_path)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    dest = tmp_path / ".chainguard" / "proofgate"
+    dest.mkdir(parents=True)
+    sentinel = dest / "proofgate.py"
+    sentinel.write_text("# original working v5.6 engine\n", encoding="utf-8")
+
+    real_replace = _os.replace
+    calls = {"n": 0}
+
+    def flaky_replace(src, dst):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise OSError("simulated disk error during atomic swap")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(mod.os, "replace", flaky_replace)
+    src_engine = Path(__file__).resolve().parent.parent / ".proofgate"
+    with pytest.raises(OSError, match="simulated disk error"):
+        mod._install_engine_atomically(src_engine, dest)
+
+    assert sentinel.is_file()
+    assert sentinel.read_text(encoding="utf-8") == "# original working v5.6 engine\n"
+    leftovers = [p.name for p in dest.parent.iterdir() if p.name.startswith(".proofgate-staging-")]
+    assert not leftovers

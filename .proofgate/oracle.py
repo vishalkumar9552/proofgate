@@ -11,13 +11,17 @@ Trust boundary (Python):
     reporting FDs), pre-sys.path pytest import, zero __main__ globals, and zero signing secrets.
   - Child-reported (defense-in-depth diagnostic, NOT cryptographic attestation): per-test outcomes,
     completion record, unittest.TestCase.assert* and sys.gettrace() tamper flags, and assertion counts.
-    Records are buffered in memory and written once after the runner returns; duplicate/missing/
-    mismatched records trigger BLOCK_SPOOF.
+    Records are stored in an immutable tuple (zero mutable `_records` list in frame locals),
+    the bootstrap script is streamed via `python3 -P -` stdin (zero bootstrap/report files on disk),
+    base and head worktrees are materialized in separate non-overlapping temp roots (base torn down
+    before head executes; fresh SHA-256-verified base re-materialized for confirmation), and child
+    processes receive a strict SAFE_ENV allowlist.
 """
 
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import re
@@ -78,28 +82,26 @@ def _proofgate_bootstrap():
     import traceback
     import unittest
 
-    # Zero signing keys, zero secrets, and zero inherited reporting FDs exist in this child process.
-    # Diagnostic records are buffered in memory and flushed once after test execution returns.
-    _report_path = __REPORT_PATH_JSON__
+    # Zero signing keys, zero report files on disk, zero mutable _records list, and zero inherited FDs.
+    # Bootstrap is delivered over stdin (`python3 -P -`); records are held in an immutable tuple and
+    # flushed once to stdout with a per-run prefix only after test execution returns.
     _work_dir = os.path.realpath(__WORK_DIR_JSON__)
     _test_files = __TEST_FILES_JSON__
     _use_pytest = __USE_PYTEST_JSON__
-    _records = []
+    _prefix = __PREFIX_JSON__
+    _buf = ()
 
     def _emit(record):
-        _records.append(dict(record))
+        nonlocal _buf
+        _buf = _buf + (dict(record),)
 
     def _flush_records():
-        if not _records:
+        if not _buf:
             return
-        with open(_report_path, "w", encoding="utf-8") as _fh:
-            for _rec in _records:
-                _fh.write(json.dumps(_rec, separators=(",", ":")) + "\n")
-            _fh.flush()
-            try:
-                os.fsync(_fh.fileno())
-            except OSError:
-                pass
+        _out = sys.__stdout__ or sys.stdout
+        for _rec in _buf:
+            _out.write("\n" + _prefix + json.dumps(_rec, separators=(",", ":")) + "\n")
+        _out.flush()
 
     # Import trusted pytest BEFORE adding untrusted repo root to sys.path so a PR
     # cannot shadow pytest with a repo-local pytest.py or pytest/ package.
@@ -341,6 +343,42 @@ def _scratch_root() -> str:
     return tempfile.gettempdir()
 
 
+SAFE_ENV_KEYS = (
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "LANG",
+    "LC_ALL",
+    "CI",
+    "SYSTEMROOT",
+    "WINDIR",
+    "COMSPEC",
+    "PATHEXT",
+    "GOPATH",
+    "GOMODCACHE",
+    "GOCACHE",
+    "NODE_PATH",
+    "VIRTUAL_ENV",
+    "PYTHONUSERBASE",
+)
+
+
+def _build_safe_child_env() -> dict[str, str]:
+    """Construct a minimal allowlisted environment for untrusted test execution (no secrets/tokens)."""
+    env: dict[str, str] = {}
+    for key in SAFE_ENV_KEYS:
+        val = os.environ.get(key)
+        if val is not None:
+            env[key] = val
+    env["TMPDIR"] = _scratch_root()
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env.pop("PYTHONPATH", None)
+    return env
+
+
 def _has_pytest_module() -> bool:
     try:
         proc = subprocess.run(
@@ -386,9 +424,7 @@ def _collect_base_pytest_nodeids(base_tree: Path, py_tests: list[str]) -> set[st
     """Collect exact canonical pytest node IDs (file::Class::func[param]) from trusted base_tree."""
     if not py_tests:
         return set()
-    env = os.environ.copy()
-    env["TMPDIR"] = _scratch_root()
-    env.pop("PYTHONPATH", None)
+    env = _build_safe_child_env()
     try:
         proc = subprocess.run(
             [sys.executable, "-P", "-m", "pytest", "--collect-only", "-q", *py_tests],
@@ -988,24 +1024,21 @@ def _run_python_nonce_collector(
     Returns: (returncode, combined_output, outcomes, completed_sentinel_valid, tampered_methods)
     """
     expected_triples = _discover_expected_python_tests(work_copy, py_tests)
-    report_file = scratch_dir / f"pg-report-{tag}-{secrets.token_hex(6)}.jsonl"
-    bootstrap_file = scratch_dir / f"pg-boot-{tag}-{secrets.token_hex(6)}.py"
+    prefix = f"@@PG_REC_{secrets.token_hex(12)}@@"
 
     script = (
         _PYTHON_COLLECTOR_TEMPLATE
-        .replace("__REPORT_PATH_JSON__", json.dumps(str(report_file)))
+        .replace("__PREFIX_JSON__", json.dumps(prefix))
         .replace("__WORK_DIR_JSON__", json.dumps(str(work_copy)))
         .replace("__TEST_FILES_JSON__", json.dumps(py_tests))
         .replace("__USE_PYTEST_JSON__", repr(runner_name == "pytest"))
     )
-    bootstrap_file.write_text(script, encoding="utf-8")
 
-    env = os.environ.copy()
-    env["TMPDIR"] = _scratch_root()
-    env.pop("PYTHONPATH", None)
+    env = _build_safe_child_env()
 
     proc_res = subprocess.run(
-        [sys.executable, "-P", str(bootstrap_file)],
+        [sys.executable, "-P", "-"],
+        input=script,
         cwd=str(work_copy),
         env=env,
         capture_output=True,
@@ -1016,10 +1049,14 @@ def _run_python_nonce_collector(
         close_fds=True,
     )
     proc_rc = proc_res.returncode
-    combined = (proc_res.stdout + "\n" + proc_res.stderr).strip()
     raw_lines: list[str] = []
-    if report_file.is_file():
-        raw_lines = report_file.read_text(encoding="utf-8", errors="replace").splitlines()
+    clean_stdout_lines: list[str] = []
+    for ln in proc_res.stdout.splitlines():
+        if ln.startswith(prefix):
+            raw_lines.append(ln[len(prefix):])
+        else:
+            clean_stdout_lines.append(ln)
+    combined = ("\n".join(clean_stdout_lines) + "\n" + proc_res.stderr).strip()
 
     outcomes: dict[str, TestOutcome] = {}
     completed_count = 0
@@ -1097,8 +1134,7 @@ def _run_python_nonce_collector(
 
 
 def _run_generic_in_tree(work_copy: Path, cmd: list[str]) -> tuple[int, str]:
-    env = os.environ.copy()
-    env["TMPDIR"] = _scratch_root()
+    env = _build_safe_child_env()
     proc = subprocess.run(
         cmd,
         cwd=str(work_copy),
@@ -1108,6 +1144,7 @@ def _run_generic_in_tree(work_copy: Path, cmd: list[str]) -> tuple[int, str]:
         encoding="utf-8",
         errors="replace",
         timeout=ORACLE_TIMEOUT_SECONDS,
+        close_fds=True,
     )
     return proc.returncode, (proc.stdout + "\n" + proc.stderr).strip()
 
@@ -1241,6 +1278,182 @@ def _cleanup_two_trees(
         )
     if remove_scratch:
         shutil.rmtree(scratch_dir, ignore_errors=True)
+
+
+def _hash_tree_manifest(tree_root: Path, rel_paths: list[str]) -> dict[str, str]:
+    """Compute SHA-256 hashes of key files in a materialized tree to verify baseline immutability."""
+    manifest: dict[str, str] = {}
+    for rel in sorted(set(rel_paths)):
+        p = tree_root / rel
+        if p.is_file():
+            manifest[rel] = hashlib.sha256(p.read_bytes()).hexdigest()
+    return manifest
+
+
+def _prepare_isolated_tree(
+    repo_path: Path,
+    rev: str,
+    label: str,
+    *,
+    restore_base_rev: str | None = None,
+    restore_paths: list[str] | None = None,
+    overlay_dirty: bool = False,
+) -> tuple[bool, Path, Path, bool, str]:
+    """Materialize a single tree (base, head, or base_confirm) in its own private temp root.
+
+    Because base and head never share a parent scratch directory and base is torn down before head
+    runs, malicious head code cannot access or mutate `../base` before base confirmation.
+    Returns (ok, scratch_dir, tree_dir, used_worktree, err).
+    """
+    scratch_dir = Path(tempfile.mkdtemp(prefix=f"proofgate-{label}-", dir=_scratch_root()))
+    if os.name == "posix":
+        try:
+            os.chmod(scratch_dir, 0o700)
+        except OSError:
+            pass
+    tree_dir = scratch_dir / label
+
+    wt = subprocess.run(
+        ["git", "worktree", "add", "--detach", "--force", str(tree_dir), rev],
+        cwd=str(repo_path),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    used_wt = wt.returncode == 0
+    if not used_wt:
+        shutil.rmtree(tree_dir, ignore_errors=True)
+        ignore = shutil.ignore_patterns(".venv", "venv", "node_modules", "__pycache__", ".pytest_cache")
+        shutil.copytree(repo_path, tree_dir, ignore=ignore, symlinks=True)
+        chk = subprocess.run(
+            ["git", "checkout", "--force", rev],
+            cwd=str(tree_dir),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if chk.returncode != 0:
+            shutil.rmtree(scratch_dir, ignore_errors=True)
+            return False, scratch_dir, tree_dir, False, (chk.stderr or chk.stdout).strip()[:200]
+
+    if overlay_dirty:
+        dirty = subprocess.run(
+            ["git", "diff", "--name-only"],
+            cwd=str(repo_path),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if dirty.returncode == 0:
+            for rel in dirty.stdout.splitlines():
+                rel = rel.strip()
+                if not rel:
+                    continue
+                src_f = repo_path / rel
+                dst_f = tree_dir / rel
+                if src_f.is_file():
+                    dst_f.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src_f, dst_f)
+
+    if restore_base_rev and restore_paths:
+        chk_restore = subprocess.run(
+            ["git", "checkout", restore_base_rev, "--", *restore_paths],
+            cwd=str(tree_dir),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if chk_restore.returncode != 0:
+            _cleanup_isolated_tree(repo_path, tree_dir, used_wt, scratch_dir)
+            return False, scratch_dir, tree_dir, False, (chk_restore.stderr or chk_restore.stdout).strip()[:200]
+
+    return True, scratch_dir, tree_dir, used_wt, ""
+
+
+def _cleanup_isolated_tree(
+    repo_path: Path,
+    tree_dir: Path,
+    used_worktree: bool,
+    scratch_dir: Path,
+) -> None:
+    if used_worktree:
+        subprocess.run(
+            ["git", "worktree", "remove", "--force", str(tree_dir)],
+            cwd=str(repo_path),
+            capture_output=True,
+            text=True,
+        )
+        subprocess.run(
+            ["git", "worktree", "prune"],
+            cwd=str(repo_path),
+            capture_output=True,
+            text=True,
+        )
+    shutil.rmtree(scratch_dir, ignore_errors=True)
+
+
+def _git_show_text(repo_path: Path, rev: str, rel_path: str) -> str:
+    proc = subprocess.run(
+        ["git", "show", f"{rev}:{rel_path}"],
+        cwd=str(repo_path),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    return proc.stdout if proc.returncode == 0 else ""
+
+
+def _extract_base_context_from_git(repo_path: Path, base_rev: str, rel_test_file: str, line_no: int) -> str:
+    src = _git_show_text(repo_path, base_rev, rel_test_file)
+    if not src:
+        return ""
+    src_lines = src.splitlines()
+    if not src_lines:
+        return ""
+    idx = max(0, min(line_no - 1, len(src_lines) - 1))
+    start = max(0, idx - 2)
+    end = min(len(src_lines), idx + 3)
+    return "\n".join(f"{i + 1}: {src_lines[i]}" for i in range(start, end))
+
+
+def _detect_removed_symbol_error_from_git(
+    head_out: str,
+    repo_path: Path,
+    base_rev: str,
+    head_tree: Path,
+    modified_prod: list[str],
+    modified_tests: list[str],
+) -> str | None:
+    if "AssertionError" in head_out:
+        return None
+    if not any((repo_path / tf).is_file() for tf in modified_tests):
+        return None
+    candidate_sym = ""
+    for pat in SYMBOL_REMOVED_PATTERNS:
+        m = pat.search(head_out)
+        if m:
+            candidate_sym = m.group(1)
+            break
+    if not candidate_sym:
+        return None
+    def_pat = re.compile(
+        rf"^\s*(?:async\s+def|def|class)\s+{re.escape(candidate_sym)}\b|\b{re.escape(candidate_sym)}\s*=",
+        re.MULTILINE,
+    )
+    for prod_rel in modified_prod:
+        base_src = _git_show_text(repo_path, base_rev, prod_rel)
+        head_f = head_tree / prod_rel
+        if not base_src:
+            continue
+        head_src = head_f.read_text(encoding="utf-8", errors="replace") if head_f.is_file() else ""
+        if def_pat.search(base_src) and not def_pat.search(head_src):
+            return candidate_sym
+    return None
 
 
 def _run_single_tree(
@@ -1434,28 +1647,24 @@ def run_base_oracle_replay(
             [],
         )
 
-    scratch_dir = Path(tempfile.mkdtemp(prefix="proofgate-oracle-", dir=_scratch_root()))
-    if os.name == "posix":
-        try:
-            os.chmod(scratch_dir, 0o700)
-        except OSError:
-            pass
-    base_tree = scratch_dir / "base"
-    head_tree = scratch_dir / "head"
-    used_worktree = False
-    try:
-        ok, used_worktree, err = _prepare_two_trees(repo_path, base_rev, modified_tests, scratch_dir)
-        if not ok:
-            return (
-                OracleResult(
-                    status=GateStatus.SKIPPED,
-                    verdict=ReplayVerdict.INCONCLUSIVE.value,
-                    reason=f"BASE_ORACLE: INCONCLUSIVE — could not prepare base/head trees ({err}).",
-                ),
-                [],
-            )
+    # Phase 1: Materialize base_tree in its own isolated temp root (no sibling head directory)
+    ok_b, base_scratch, base_tree, base_wt, err_b = _prepare_isolated_tree(repo_path, base_rev, "base")
+    if not ok_b:
+        return (
+            OracleResult(
+                status=GateStatus.SKIPPED,
+                verdict=ReplayVerdict.INCONCLUSIVE.value,
+                reason=f"BASE_ORACLE: INCONCLUSIVE — could not prepare base tree ({err_b}).",
+            ),
+            [],
+        )
 
-        plan = _build_execution_plan(head_tree, modified_tests, oracle_scope=oracle_scope, modified_prod=modified_prod)
+    head_scratch: Path | None = None
+    head_tree: Path | None = None
+    head_wt = False
+    base_cleaned = False
+    try:
+        plan = _build_execution_plan(base_tree, modified_tests, oracle_scope=oracle_scope, modified_prod=modified_prod)
         if not plan:
             return (
                 OracleResult(
@@ -1467,13 +1676,26 @@ def run_base_oracle_replay(
             )
 
         if len(plan) > 1:
+            ok_h, head_scratch, head_tree, head_wt, err_h = _prepare_isolated_tree(
+                repo_path, "HEAD", "head",
+                restore_base_rev=base_rev, restore_paths=modified_tests, overlay_dirty=True,
+            )
+            if not ok_h:
+                return (
+                    OracleResult(
+                        status=GateStatus.SKIPPED,
+                        verdict=ReplayVerdict.INCONCLUSIVE.value,
+                        reason=f"BASE_ORACLE: INCONCLUSIVE — could not prepare head tree ({err_h}).",
+                    ),
+                    [],
+                )
             return _run_multi_adapter_plan(
                 plan=plan,
                 repo_path=repo_path,
                 base_rev=base_rev,
                 base_tree=base_tree,
                 head_tree=head_tree,
-                scratch_dir=scratch_dir,
+                scratch_dir=head_scratch,
                 modified_tests=modified_tests,
                 modified_prod=modified_prod,
             )
@@ -1492,13 +1714,16 @@ def run_base_oracle_replay(
                 [],
             )
         is_python = runner_name in {"pytest", "unittest"}
+        total_py_test_files = len(_discover_all_python_tests(base_tree)) if is_python else 0
+        manifest_paths = list(modified_tests) + list(modified_prod) + (list(runner_arg) if is_python else [])
+        base_manifest = _hash_tree_manifest(base_tree, manifest_paths)
 
-        # 1. Calibration run on base_tree
+        # 1. Calibration run on isolated base_tree
         try:
             base_expected_nodeids = _collect_base_pytest_nodeids(base_tree, runner_arg) if runner_name == "pytest" else None
             if is_python:
                 base_rc, base_out, base_outcomes, base_completed, _ = _run_python_nonce_collector(
-                    base_tree, scratch_dir, "base", runner_name, runner_arg, expected_nodeids=base_expected_nodeids
+                    base_tree, base_scratch, "base", runner_name, runner_arg, expected_nodeids=base_expected_nodeids
                 )
                 base_exec = len(base_outcomes)
                 base_pass = sum(1 for o in base_outcomes.values() if o.status == "PASS")
@@ -1511,7 +1736,7 @@ def run_base_oracle_replay(
                 base_fail = sum(1 for o in base_outcomes.values() if o.status in {"FAIL", "ERROR"})
             elif runner_name == "npm test":
                 base_rc, base_out, base_outcomes, base_completed = _run_js_with_json_report(
-                    base_tree, scratch_dir, "base", runner_arg, primary_test
+                    base_tree, base_scratch, "base", runner_arg, primary_test
                 )
                 if base_outcomes:
                     base_exec = len(base_outcomes)
@@ -1537,6 +1762,10 @@ def run_base_oracle_replay(
 
         base_passing_ids = {tid for tid, o in base_outcomes.items() if o.status == "PASS"}
 
+        # Tear down base_tree BEFORE creating head_tree so malicious head code cannot access `../base`.
+        _cleanup_isolated_tree(repo_path, base_tree, base_wt, base_scratch)
+        base_cleaned = True
+
         if _is_env_unavailable(base_out) or base_rc != 0 or not base_completed or (base_exec == 0 and base_fail == 0):
             missing_mod = _extract_missing_module(base_out)
             wolfi_hint = _wolfi_hint_for_module(missing_mod)
@@ -1559,11 +1788,27 @@ def run_base_oracle_replay(
                 [],
             )
 
+        # Phase 2: Materialize head_tree in a brand-new separate temp root (base_tree no longer exists)
+        ok_h, head_scratch, head_tree, head_wt, err_h = _prepare_isolated_tree(
+            repo_path, "HEAD", "head",
+            restore_base_rev=base_rev, restore_paths=modified_tests, overlay_dirty=True,
+        )
+        if not ok_h:
+            return (
+                OracleResult(
+                    status=GateStatus.SKIPPED,
+                    runner=runner_name,
+                    verdict=ReplayVerdict.INCONCLUSIVE.value,
+                    reason=f"BASE_ORACLE: INCONCLUSIVE — could not prepare head tree ({err_h}).",
+                ),
+                [],
+            )
+
         # 2. Replay identical unmodified base tests against PR production code (head_tree)
         try:
             if is_python:
                 head_rc, head_out, head_outcomes, head_completed, head_tampered = _run_python_nonce_collector(
-                    head_tree, scratch_dir, "head", runner_name, runner_arg, expected_nodeids=base_expected_nodeids
+                    head_tree, head_scratch, "head", runner_name, runner_arg, expected_nodeids=base_expected_nodeids
                 )
                 head_exec = len(head_outcomes)
                 head_pass = sum(1 for o in head_outcomes.values() if o.status == "PASS")
@@ -1577,7 +1822,7 @@ def run_base_oracle_replay(
                 head_tampered = []
             elif runner_name == "npm test":
                 head_rc, head_out, head_outcomes, head_completed = _run_js_with_json_report(
-                    head_tree, scratch_dir, "head", runner_arg, primary_test
+                    head_tree, head_scratch, "head", runner_arg, primary_test
                 )
                 if head_outcomes:
                     head_exec = len(head_outcomes)
@@ -1663,8 +1908,8 @@ def run_base_oracle_replay(
 
         # 3b-bis. Intentional API Rename / Symbol Removal Guard (WARN_SYMBOL_REMOVED)
         if head_rc != 0:
-            removed_sym = _detect_removed_symbol_error(
-                head_out, base_tree, head_tree, modified_prod, repo_path, modified_tests
+            removed_sym = _detect_removed_symbol_error_from_git(
+                head_out, repo_path, base_rev, head_tree, modified_prod, modified_tests
             )
             if removed_sym:
                 verdict_sym = decide_verdict("PASS", "ERROR", symbol_removed=True)
@@ -1705,7 +1950,7 @@ def run_base_oracle_replay(
             and not spoofed_ids
             and ((base_exec > 0 and head_exec < base_exec) or (base_passing_ids and not head_outcomes))
         ):
-            base_ctx = _extract_base_context_snippet(base_tree, primary_test, 1)
+            base_ctx = _extract_base_context_from_git(repo_path, base_rev, primary_test, 1)
             finding = Finding(
                 rule_id=RuleCode.BASE_ORACLE_MISMATCH.value,
                 severity=Severity.ERROR.value,
@@ -1760,12 +2005,22 @@ def run_base_oracle_replay(
             # Flaky-test guard: re-run base_tree once to confirm suspected regression is deterministic.
             # Never excuse explicit spoofing (assertion drops, missing results, monkeypatching).
             if not spoofed_ids and (regressed_ids or head_rc != 0):
+                # Re-materialize a brand-new immutable base_confirm tree from base_rev and verify SHA-256 manifest
+                ok_c, conf_scratch, conf_tree, conf_wt, _ = _prepare_isolated_tree(repo_path, base_rev, "base_confirm")
                 try:
-                    c_rc, c_out, c_outcomes, c_completed, _, _, _, _ = _run_single_tree(
-                        base_tree, scratch_dir, "base_confirm", runner_name, runner_arg, primary_test
-                    )
+                    if not ok_c:
+                        c_rc, c_out, c_outcomes, c_completed = 1, "could not re-materialize base_confirm", {}, False
+                    elif _hash_tree_manifest(conf_tree, manifest_paths) != base_manifest:
+                        c_rc, c_out, c_outcomes, c_completed = 1, "base_confirm SHA-256 manifest mismatch", {}, False
+                    else:
+                        c_rc, c_out, c_outcomes, c_completed, _, _, _, _ = _run_single_tree(
+                            conf_tree, conf_scratch, "base_confirm", runner_name, runner_arg, primary_test
+                        )
                 except (OSError, subprocess.TimeoutExpired):
                     c_rc, c_out, c_outcomes, c_completed = 1, "base confirmation timed out", {}, False
+                finally:
+                    if ok_c:
+                        _cleanup_isolated_tree(repo_path, conf_tree, conf_wt, conf_scratch)
 
                 flaky_ids: list[str] = []
                 if regressed_ids:
@@ -1820,7 +2075,7 @@ def run_base_oracle_replay(
             tb_line, tb_detail = _extract_assertion_line_from_traceback(head_out, target_file)
             real_line = (first_fail_outcome.line if first_fail_outcome and first_fail_outcome.line else tb_line)
             assert_detail = (first_fail_outcome.detail if first_fail_outcome and first_fail_outcome.detail else tb_detail)
-            base_ctx = _extract_base_context_snippet(base_tree, target_file, real_line)
+            base_ctx = _extract_base_context_from_git(repo_path, base_rev, target_file, real_line)
 
             all_bad = regressed_ids + spoofed_ids
             summary = ", ".join(all_bad[:5]) if all_bad else target_file
@@ -1886,12 +2141,20 @@ def run_base_oracle_replay(
                 tests_failed=0,
                 verdict=ReplayVerdict.WARN_NO_REGRESSION.value,
                 reason=(
-                    f"Two-tree Base-Oracle passed: all {head_pass}/{base_pass} base-passing test(s) "
-                    f"still passed on PR production code via '{runner_name}' (nonce-verified)."
+                    f"Two-tree Base-Oracle passed: {head_pass}/{base_pass} selected base test(s) passed "
+                    + (
+                        f"({len(runner_arg)}/{total_py_test_files} base test file(s), scope={oracle_scope}) "
+                        if is_python and total_py_test_files > 0
+                        else f"(scope={oracle_scope}) "
+                    )
+                    + f"on PR production code via '{runner_name}'."
                 ),
                 stdout_tail=head_tail,
             ),
             [],
         )
     finally:
-        _cleanup_two_trees(repo_path, base_tree, head_tree, used_worktree, scratch_dir)
+        if not base_cleaned:
+            _cleanup_isolated_tree(repo_path, base_tree, base_wt, base_scratch)
+        if head_scratch is not None and head_tree is not None:
+            _cleanup_isolated_tree(repo_path, head_tree, head_wt, head_scratch)
