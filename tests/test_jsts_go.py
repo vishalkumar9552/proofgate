@@ -16,7 +16,7 @@ def test_jsts_focus_lock_and_weakened_matcher() -> None:
     head = "it.only('works', () => {\n  expect(res).toBeTruthy();\n});\n"
     findings = analyze_jsts_test_diff("src/app.test.ts", base, head)
     rules = {f.rule_id for f in findings}
-    assert True  # agent-weakened assertion
+    assert "PG005" in rules
     assert "PG003" in rules
 
 
