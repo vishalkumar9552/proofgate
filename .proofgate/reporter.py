@@ -115,3 +115,89 @@ def render_chainguard_output(report: GateReport) -> str:
 
 def render_json_output(report: GateReport) -> str:
     return json.dumps(report.to_contract(), indent=2) + "\n"
+
+
+_SARIF_RULE_DESCRIPTIONS: dict[str, str] = {
+    "PG001": "Deleted test function, class, or file",
+    "PG002": "Skipped or disabled test",
+    "PG003": "Weakened, tautological, or mutated assertion",
+    "PG004": "Swallowed exception in test",
+    "PG005": "Test runner filter or collection exclusion",
+    "PG006": "Suspicious internal SUT mocking or conftest fixture sabotage",
+    "PG007": "Production test-environment sniffing or hardcoded test-literal bypass",
+    "PG008": "CI, agent-config, or ProofGate self-protection tampering",
+    "BASE_ORACLE_MISMATCH": "Base-Oracle Replay behavioral regression or runner spoof",
+    "PG_ANALYSIS_ERROR": "ProofGate fail-closed analysis error",
+}
+
+
+def render_sarif_output(report: GateReport) -> str:
+    """Render findings as a SARIF 2.1.0 document compatible with GitHub Code Scanning."""
+    sorted_findings = _sort_findings(report.findings)
+    seen_rules: dict[str, dict[str, object]] = {}
+    results: list[dict[str, object]] = []
+
+    for f in sorted_findings:
+        if f.rule_id not in seen_rules:
+            desc = _SARIF_RULE_DESCRIPTIONS.get(f.rule_id, f"ProofGate rule {f.rule_id}")
+            seen_rules[f.rule_id] = {
+                "id": f.rule_id,
+                "name": f.rule_id,
+                "shortDescription": {"text": desc},
+                "defaultConfiguration": {"level": "error" if f.severity == Severity.ERROR.value else "warning"},
+            }
+        level = "error" if f.severity == Severity.ERROR.value else ("warning" if f.severity == Severity.WARNING.value else "note")
+        msg_text = f.message
+        if f.required_fix:
+            msg_text = f"{msg_text} Required fix: {f.required_fix}"
+        props: dict[str, object] = {
+            "symbol": f.symbol,
+            "forbidden_action": f.forbidden_action,
+            "required_fix": f.required_fix,
+            "policy": report.policy,
+        }
+        if f.restore_test_diff:
+            props["restore_test_diff"] = f.restore_test_diff
+        if f.changed_prod_hunks:
+            props["changed_prod_hunks"] = f.changed_prod_hunks
+        results.append(
+            {
+                "ruleId": f.rule_id,
+                "level": level,
+                "message": {"text": msg_text},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": f.file or "."},
+                            "region": {"startLine": max(1, int(f.line or 1))},
+                        }
+                    }
+                ],
+                "properties": props,
+            }
+        )
+
+    sarif_doc = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "ProofGate",
+                        "version": "5.0.0",
+                        "informationUri": "https://github.com/vishalkumar9552/proofgate",
+                        "rules": list(seen_rules.values()),
+                    }
+                },
+                "results": results,
+                "properties": {
+                    "status": report.status.value,
+                    "policy": report.policy,
+                    "base_revision": report.base_revision,
+                    "files_scanned": report.files_scanned,
+                },
+            }
+        ],
+    }
+    return json.dumps(sarif_doc, indent=2) + "\n"

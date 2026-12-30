@@ -30,6 +30,8 @@ class GateStatus(str, Enum):
     PASSED = "PASSED"
     FAILED = "FAILED"
     SKIPPED = "SKIPPED"
+    NOT_APPLICABLE = "NOT_APPLICABLE"
+    INCONCLUSIVE = "INCONCLUSIVE"
     ANALYSIS_ERROR = "ANALYSIS_ERROR"
 
 
@@ -45,6 +47,8 @@ class Finding:
     required_fix: str
     before_snippet: str = ""
     after_snippet: str = ""
+    restore_test_diff: str = ""
+    changed_prod_hunks: str = ""
     overridden: bool = False
     override_reason: str = ""
 
@@ -63,6 +67,10 @@ class Finding:
             payload["before_snippet"] = self.before_snippet
         if self.after_snippet:
             payload["after_snippet"] = self.after_snippet
+        if self.restore_test_diff:
+            payload["restore_test_diff"] = self.restore_test_diff
+        if self.changed_prod_hunks:
+            payload["changed_prod_hunks"] = self.changed_prod_hunks
         if self.overridden:
             payload["overridden"] = True
             payload["override_reason"] = self.override_reason
@@ -87,6 +95,8 @@ class OracleResult:
     tests_failed: int = 0
     failed_tests: list[str] = field(default_factory=list)
     stdout_tail: str = ""
+    verdict: str = ""
+    missing_module: str = ""
 
 
 @dataclass
@@ -100,7 +110,8 @@ class GateReport:
     oracle_detail: OracleResult | None = None
     files_scanned: int = 0
     analysis_error: str = ""
-    version: str = "1.1.0"
+    policy: str = "strict"
+    version: str = "2.0.0"
 
     @property
     def error_count(self) -> int:
@@ -114,11 +125,12 @@ class GateReport:
         override_hint = (
             "PR-body self-overrides are disabled because PR descriptions are untrusted contributor input. "
             "Restore the original tests and fix the production code, or request explicit maintainer review "
-            "for intentional specification changes."
+            "via hash-pinned base-branch .proofgate-approvals.json for intentional specification changes."
         )
         contract: dict[str, Any] = {
             "tool": "proofgate",
             "version": self.version,
+            "policy": self.policy,
             "status": self.status.value,
             "base_revision": self.base_revision,
             "files_scanned": self.files_scanned,
@@ -134,7 +146,7 @@ class GateReport:
         if self.overrides:
             contract["overrides"] = [asdict(o) for o in self.overrides]
         if self.oracle_detail is not None:
-            contract["oracle_detail"] = {
+            detail_dict: dict[str, Any] = {
                 "status": self.oracle_detail.status.value,
                 "runner": self.oracle_detail.runner,
                 "reason": self.oracle_detail.reason,
@@ -143,4 +155,9 @@ class GateReport:
                 "tests_failed": self.oracle_detail.tests_failed,
                 "failed_tests": self.oracle_detail.failed_tests[:10],
             }
+            if self.oracle_detail.verdict:
+                detail_dict["verdict"] = self.oracle_detail.verdict
+            if self.oracle_detail.missing_module:
+                detail_dict["missing_module"] = self.oracle_detail.missing_module
+            contract["oracle_detail"] = detail_dict
         return contract

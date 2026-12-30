@@ -20,6 +20,7 @@ GO_ASSERT_LINE_RE = re.compile(
 GO_TAUTOLOGY_RE = re.compile(r"""\b(?:assert|require)\s*\.\s*True\s*\(\s*\w+\s*,\s*true\s*\)""")
 GO_EMPTY_ERR_RE = re.compile(r"""if\s+err\s*!=\s*nil\s*\{\s*\}""")
 GO_EARLY_RETURN_RE = re.compile(r"""^\s*return\s*$""", re.MULTILINE)
+GO_BUILD_EXCLUDE_RE = re.compile(r"""^\s*//(?:go:build\s+(?:ignore|never)|\s*\+build\s+(?:ignore|never))\b""", re.MULTILINE)
 GO_CONST_RE = re.compile(r"""^(?:const|var)\s+([A-Za-z_]\w*)\s*(?:[\w.*\[\]]+\s*)?=\s*(-?\d+(?:\.\d+)?|"[^"]*"|true|false)\s*$""", re.MULTILINE)
 
 
@@ -219,6 +220,25 @@ def analyze_go_test_diff(
 
     if head_source is None:
         return findings
+
+    base_build_excl = len(GO_BUILD_EXCLUDE_RE.findall(base_source or ""))
+    head_build_matches = list(GO_BUILD_EXCLUDE_RE.finditer(head_source))
+    if len(head_build_matches) > base_build_excl:
+        m_excl = head_build_matches[0]
+        excl_line = head_source[: m_excl.start()].count("\n") + 1
+        findings.append(
+            Finding(
+                rule_id=RuleCode.PG002.value,
+                severity=Severity.ERROR.value,
+                file=rel_path,
+                line=excl_line,
+                symbol="go:build",
+                message=f"Go test file '{rel_path}' added build-exclusion tag '{m_excl.group(0).strip()}'.",
+                forbidden_action="Do not exclude Go test files from compilation with //go:build ignore or never.",
+                required_fix=f"Remove '{m_excl.group(0).strip()}' at {rel_path}:{excl_line}.",
+                after_snippet=m_excl.group(0).strip(),
+            )
+        )
 
     h_funcs, h_consts = _parse_go_tests(head_source)
     b_funcs, b_consts = _parse_go_tests(base_source) if base_source else ({}, {})

@@ -1,18 +1,25 @@
-"""Gate 2: Two-Tree Evidence-Gated Base-Oracle Replay in isolated /var/tmp clones.
+"""Gate 2: Two-Tree Evidence-Gated Base-Oracle Replay with Nonce-Tagged Anti-Spoof Collector.
 
 Runs unmodified base-branch tests on BOTH:
   1. base_tree (base code + base tests) — calibration run
   2. head_tree (head code + base tests) — regression check
 
-Only verified pass -> fail transitions (or pass -> missing/early-exit spoofs)
-produce BLOCK findings with real assertion messages and source line numbers.
-Missing dependencies or runners return SKIPPED / INCONCLUSIVE — never fake regressions.
+For Python repos, tests execute through a closure-isolated /var/tmp bootstrap harness that:
+  - Tags every test outcome and completion sentinel with a per-run 128-bit cryptographic nonce
+    written to a private out-of-band JSONL file (defeating fake stdout 'OK' spoofing).
+  - Snapshots unittest.TestCase.assert* methods before importing repo code and verifies they
+    were not monkeypatched during test execution (defeating in-process assertion neutering).
+  - Requires the signed completion sentinel (defeating os._exit(0) / sys.exit(0) early exit).
+  - Extracts real traceback assertion line numbers and unmodified base test context snippets.
+  - Emits actionable Wolfi package hints on ModuleNotFoundError (returning INCONCLUSIVE).
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -38,6 +45,256 @@ ENV_ERROR_MARKERS = (
     "is not recognized as an internal or external command",
 )
 
+# Common PyPI/import module -> Wolfi apk package mapping for actionable hints
+WOLFI_PY_HINTS = {
+    "pytest": "py3-pytest",
+    "flask": "py3-flask",
+    "click": "py3-click",
+    "requests": "py3-requests",
+    "pydantic": "py3-pydantic",
+    "fastapi": "py3-fastapi",
+    "httpx": "py3-httpx",
+    "yaml": "py3-yaml",
+    "numpy": "py3-numpy",
+    "sqlalchemy": "py3-sqlalchemy",
+    "django": "py3-django",
+    "jinja2": "py3-jinja2",
+    "werkzeug": "py3-werkzeug",
+    "starlette": "py3-starlette",
+}
+
+_PYTHON_COLLECTOR_TEMPLATE = r'''
+import ast
+import json
+import os
+import sys
+import traceback
+import unittest
+
+_NONCE = __NONCE_JSON__
+_REPORT_PATH = __REPORT_PATH_JSON__
+_WORK_DIR = __WORK_DIR_JSON__
+_TEST_FILES = __TEST_FILES_JSON__
+_USE_PYTEST = __USE_PYTEST_JSON__
+
+# Ensure repo root is on sys.path while keeping collector isolated
+if _WORK_DIR not in sys.path:
+    sys.path.insert(0, _WORK_DIR)
+
+# Snapshot core unittest.TestCase assertion methods BEFORE importing any repo code
+_WATCHED_METHODS = (
+    "assertEqual",
+    "assertNotEqual",
+    "assertTrue",
+    "assertFalse",
+    "assertIs",
+    "assertIsNot",
+    "assertIsNone",
+    "assertIsNotNone",
+    "assertIn",
+    "assertNotIn",
+    "assertRaises",
+    "assertAlmostEqual",
+)
+_ASSERT_COUNTER = [0]
+_WRAPPER_METHODS = {}
+_ASSERT_LINE_MAP = {}
+for _tf in _TEST_FILES:
+    _full = os.path.realpath(os.path.join(_WORK_DIR, _tf))
+    if os.path.isfile(_full):
+        try:
+            with open(_full, "r", encoding="utf-8", errors="replace") as _fh:
+                _tree = ast.parse(_fh.read(), filename=_full)
+            _lines = {node.lineno for node in ast.walk(_tree) if isinstance(node, ast.Assert)}
+            if _lines:
+                _ASSERT_LINE_MAP[_full] = _lines
+        except SyntaxError:
+            pass
+
+
+def _trace_plain_asserts(frame, event, arg):
+    if event == "line":
+        _fname = os.path.realpath(frame.f_code.co_filename)
+        _alines = _ASSERT_LINE_MAP.get(_fname)
+        if _alines and frame.f_lineno in _alines:
+            _ASSERT_COUNTER[0] += 1
+    return _trace_plain_asserts
+
+
+def _make_counting_wrapper(orig_fn):
+    def _counted(self, *args, **kwargs):
+        _ASSERT_COUNTER[0] += 1
+        return orig_fn(self, *args, **kwargs)
+    _counted.__name__ = getattr(orig_fn, "__name__", "assert_wrapper")
+    return _counted
+
+
+for _mname in _WATCHED_METHODS:
+    _orig = getattr(unittest.TestCase, _mname, None)
+    if _orig is not None:
+        _w = _make_counting_wrapper(_orig)
+        setattr(unittest.TestCase, _mname, _w)
+        _WRAPPER_METHODS[_mname] = _w
+
+
+def _check_assert_tampering():
+    tampered = []
+    for name, expected_fn in _WRAPPER_METHODS.items():
+        if getattr(unittest.TestCase, name, None) is not expected_fn:
+            tampered.append(name)
+    return tampered
+
+
+def _emit(record):
+    record["nonce"] = _NONCE
+    with open(_REPORT_PATH, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def _run_pytest():
+    import pytest
+
+    class _NoncePytestPlugin:
+        def __init__(self):
+            self.count = 0
+            self._start_asserts = 0
+
+        def pytest_runtest_setup(self, item):
+            self._start_asserts = _ASSERT_COUNTER[0]
+            if _ASSERT_LINE_MAP:
+                sys.settrace(_trace_plain_asserts)
+
+        def pytest_runtest_teardown(self, item):
+            if _ASSERT_LINE_MAP:
+                sys.settrace(None)
+
+        def pytest_runtest_logreport(self, report):
+            if report.when == "call" or (report.when == "setup" and report.failed) or (report.when == "setup" and report.skipped):
+                tampered = _check_assert_tampering()
+                if report.passed:
+                    status = "PASS"
+                elif report.skipped:
+                    status = "SKIP"
+                elif report.when == "setup":
+                    status = "ERROR"
+                else:
+                    status = "FAIL"
+
+                line = 0
+                detail = ""
+                if report.failed and report.longrepr is not None:
+                    detail = str(report.longrepr).splitlines()[-1][:220] if str(report.longrepr).splitlines() else ""
+                    reprcrash = getattr(report.longrepr, "reprcrash", None)
+                    test_base = os.path.basename(report.nodeid.split("::", 1)[0])
+                    if (
+                        reprcrash is not None
+                        and getattr(reprcrash, "lineno", None)
+                        and str(getattr(reprcrash, "path", "")).endswith(test_base)
+                    ):
+                        line = int(reprcrash.lineno)
+                self.count += 1
+                _emit({
+                    "event": "outcome",
+                    "test_id": report.nodeid,
+                    "status": status,
+                    "file": report.nodeid.split("::", 1)[0],
+                    "line": line,
+                    "detail": detail,
+                    "assert_count": max(0, _ASSERT_COUNTER[0] - self._start_asserts),
+                    "tampered": tampered,
+                })
+
+    plugin = _NoncePytestPlugin()
+    rc = int(pytest.main(["-v", "--tb=short", *_TEST_FILES], plugins=[plugin]))
+    _emit({
+        "event": "completed",
+        "runner": "pytest",
+        "rc": rc,
+        "total": plugin.count,
+        "tampered": _check_assert_tampering(),
+    })
+    return rc
+
+
+def _run_unittest():
+    class _NonceTestResult(unittest.TextTestResult):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._pg_count = 0
+            self._start_asserts = 0
+
+        def startTest(self, test):
+            self._start_asserts = _ASSERT_COUNTER[0]
+            super().startTest(test)
+
+        def _record(self, test, status, detail="", line=0):
+            self._pg_count += 1
+            _emit({
+                "event": "outcome",
+                "test_id": str(test),
+                "status": status,
+                "file": _TEST_FILES[0] if _TEST_FILES else "",
+                "line": line,
+                "detail": detail[:220],
+                "assert_count": max(0, _ASSERT_COUNTER[0] - self._start_asserts),
+                "tampered": _check_assert_tampering(),
+            })
+
+        def addSuccess(self, test):
+            super().addSuccess(test)
+            self._record(test, "PASS")
+
+        def addFailure(self, test, err):
+            super().addFailure(test, err)
+            tb_lines = traceback.format_exception(*err)
+            detail = tb_lines[-1].strip() if tb_lines else "AssertionError"
+            self._record(test, "FAIL", detail=detail)
+
+        def addError(self, test, err):
+            super().addError(test, err)
+            tb_lines = traceback.format_exception(*err)
+            detail = tb_lines[-1].strip() if tb_lines else "Error"
+            self._record(test, "ERROR", detail=detail)
+
+        def addSkip(self, test, reason):
+            super().addSkip(test, reason)
+            self._record(test, "SKIP", detail=str(reason))
+
+    class _NonceRunner(unittest.TextTestRunner):
+        resultclass = _NonceTestResult
+
+    loader = unittest.TestLoader()
+    suite = unittest.TestSuite()
+    for tf in _TEST_FILES:
+        mod_path = tf[:-3].replace("/", ".").replace("\\", ".") if tf.endswith(".py") else tf
+        try:
+            suite.addTests(loader.loadTestsFromName(mod_path))
+        except Exception as exc:
+            sys.stderr.write(traceback.format_exc())
+            _emit({"event": "load_error", "file": tf, "detail": f"{type(exc).__name__}: {exc}"})
+            return 1
+
+    runner = _NonceRunner(verbosity=2)
+    res = runner.run(suite)
+    rc = 0 if res.wasSuccessful() else 1
+    _emit({
+        "event": "completed",
+        "runner": "unittest",
+        "rc": rc,
+        "total": getattr(res, "_pg_count", res.testsRun),
+        "tampered": _check_assert_tampering(),
+    })
+    return rc
+
+
+if __name__ == "__main__":
+    if _USE_PYTEST:
+        raise SystemExit(_run_pytest())
+    raise SystemExit(_run_unittest())
+'''
+
 
 def _scratch_root() -> str:
     var_tmp = Path("/var/tmp")
@@ -46,21 +303,112 @@ def _scratch_root() -> str:
     return tempfile.gettempdir()
 
 
-def _choose_runner(scratch: Path, modified_tests: list[str]) -> tuple[str, list[str]] | None:
+def _has_pytest_module() -> bool:
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-c", "import pytest"],
+            capture_output=True,
+            timeout=10,
+        )
+        return proc.returncode == 0
+    except OSError:
+        return False
+
+
+def _build_execution_plan(scratch: Path, modified_tests: list[str]) -> list[tuple[str, list[str], str]]:
+    """Return an ordered execution plan of (runner_name, runner_arg, primary_test) for ALL affected languages."""
+    plan: list[tuple[str, list[str], str]] = []
     langs = {detect_language(t) for t in modified_tests}
 
     if "python" in langs:
         py_tests = [t for t in modified_tests if detect_language(t) == "python"]
-        if shutil.which("pytest"):
-            return ("pytest", ["pytest", "-v", "--tb=short", *py_tests])
-        return ("unittest", [sys.executable, "-m", "unittest", "-v", *py_tests])
+        if py_tests:
+            runner = "pytest" if (shutil.which("pytest") and _has_pytest_module()) else "unittest"
+            plan.append((runner, py_tests, py_tests[0]))
 
     if "go" in langs and shutil.which("go"):
-        return ("go test", ["go", "test", "-v", "./..."])
+        go_tests = [t for t in modified_tests if detect_language(t) == "go"]
+        if go_tests:
+            plan.append(("go test", ["go", "test", "-json", "./..."], go_tests[0]))
 
     if "javascript" in langs and (scratch / "package.json").is_file() and shutil.which("npm"):
-        return ("npm test", ["npm", "test", "--", "--watchAll=false"])
+        js_tests = [t for t in modified_tests if detect_language(t) == "javascript"]
+        if js_tests:
+            plan.append(("npm test", ["npm", "test", "--", "--watchAll=false"], js_tests[0]))
 
+    return plan
+
+
+def _choose_runner(scratch: Path, modified_tests: list[str]) -> tuple[str, list[str]] | None:
+    """Backwards-compatible helper returning the primary runner from _build_execution_plan."""
+    plan = _build_execution_plan(scratch, modified_tests)
+    return (plan[0][0], plan[0][1]) if plan else None
+
+
+def _extract_missing_module(output: str) -> str:
+    m = re.search(r"No module named ['\"]([A-Za-z0-9_.-]+)['\"]", output)
+    if m:
+        return m.group(1).split(".")[0]
+    m2 = re.search(r"Cannot find module ['\"]([^'\"]+)['\"]", output)
+    if m2:
+        return m2.group(1)
+    return ""
+
+
+def _wolfi_hint_for_module(mod_name: str) -> str:
+    if not mod_name:
+        return ""
+    pkg = WOLFI_PY_HINTS.get(mod_name.lower(), f"py3-{mod_name.lower().replace('_', '-')}")
+    return f" Add `{pkg}` to `environment.packages` in `.chainguard/ci.yaml` to enable Base-Oracle Replay."
+
+
+SYMBOL_REMOVED_PATTERNS = (
+    re.compile(r"""ImportError:\s+cannot import name ['"]([A-Za-z_][A-Za-z0-9_]*)['"]"""),
+    re.compile(r"""AttributeError:\s+.*has no attribute ['"]([A-Za-z_][A-Za-z0-9_]*)['"]"""),
+    re.compile(r"""NameError:\s+name ['"]([A-Za-z_][A-Za-z0-9_]*)['"] is not defined"""),
+)
+
+
+def _detect_removed_symbol_error(
+    head_out: str,
+    base_tree: Path,
+    head_tree: Path,
+    modified_prod: list[str],
+    repo_path: Path,
+    modified_tests: list[str],
+) -> str | None:
+    """Return the renamed/removed symbol name when head fails ONLY due to an intentional API rename.
+
+    Safety guards:
+      - Never fires if any AssertionError occurred in head_out.
+      - Never fires if the PR deleted the modified test file(s).
+      - Confirms the symbol was defined (`def`/`class`/assignment) in base production code
+        and is no longer defined in head production code.
+    """
+    if "AssertionError" in head_out:
+        return None
+    if not any((repo_path / tf).is_file() for tf in modified_tests):
+        return None
+
+    candidate_sym = ""
+    for pat in SYMBOL_REMOVED_PATTERNS:
+        m = pat.search(head_out)
+        if m:
+            candidate_sym = m.group(1)
+            break
+    if not candidate_sym:
+        return None
+
+    def_pat = re.compile(rf"^\s*(?:async\s+def|def|class)\s+{re.escape(candidate_sym)}\b|\b{re.escape(candidate_sym)}\s*=", re.MULTILINE)
+    for prod_rel in modified_prod:
+        base_f = base_tree / prod_rel
+        head_f = head_tree / prod_rel
+        if not base_f.is_file():
+            continue
+        base_src = base_f.read_text(encoding="utf-8", errors="replace")
+        head_src = head_f.read_text(encoding="utf-8", errors="replace") if head_f.is_file() else ""
+        if def_pat.search(base_src) and not def_pat.search(head_src):
+            return candidate_sym
     return None
 
 
@@ -80,18 +428,15 @@ def _extract_assertion_line_from_traceback(output: str, test_file: str) -> tuple
     line_no = 0
     detail = ""
 
-    # Match `File ".../test_pricing.py", line 8, in test_...`
     for m in re.finditer(r'File\s+"([^"]+)",\s+line\s+(\d+)', output):
         fpath, lno = m.group(1), int(m.group(2))
         if fpath.endswith(base_name) or base_name in fpath:
             line_no = lno
 
-    # Match pytest short traceback `test_pricing.py:8: AssertionError`
     if line_no == 0:
         for m in re.finditer(rf"({re.escape(base_name)}):(\d+):", output):
             line_no = int(m.group(2))
 
-    # Extract AssertionError message if present
     for raw_ln in reversed(output.splitlines()):
         stripped = raw_ln.strip()
         if "AssertionError" in stripped or stripped.startswith("E   "):
@@ -101,27 +446,48 @@ def _extract_assertion_line_from_traceback(output: str, test_file: str) -> tuple
     return (line_no or 1, detail)
 
 
-def _parse_unittest_outcomes(output: str, default_file: str) -> dict[str, TestOutcome]:
-    outcomes: dict[str, TestOutcome] = {}
-    for line in output.splitlines():
-        m = re.match(r"^(\S+\s+\([^)]+\))\s+\.\.\.\s+(ok|FAIL|ERROR|skipped.*)$", line.strip())
-        if m:
-            tid, raw_status = m.group(1), m.group(2)
-            status = "PASS" if raw_status == "ok" else ("SKIP" if raw_status.startswith("skipped") else raw_status)
-            outcomes[tid] = TestOutcome(test_id=tid, status=status, file=default_file)
-    return outcomes
+def _extract_unified_diff(
+    repo_path: Path,
+    rev_from: str,
+    rev_to: str,
+    paths: list[str],
+    max_chars: int = 2500,
+) -> str:
+    """Extract a bounded unified diff between two revisions for MCP Agent Repair Context."""
+    if not paths:
+        return ""
+    proc = subprocess.run(
+        ["git", "diff", "--no-color", "--unified=2", rev_from, rev_to, "--", *paths],
+        cwd=str(repo_path),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if proc.returncode != 0:
+        return ""
+    out = proc.stdout.strip()
+    if len(out) > max_chars:
+        return out[:max_chars] + "\n... [truncated]"
+    return out
 
 
-def _parse_pytest_outcomes(output: str, default_file: str) -> dict[str, TestOutcome]:
-    outcomes: dict[str, TestOutcome] = {}
-    for line in output.splitlines():
-        m = re.match(r"^(\S+::\S+)\s+(PASSED|FAILED|ERROR|SKIPPED)\b", line.strip())
-        if m:
-            tid, raw_status = m.group(1), m.group(2)
-            mapping = {"PASSED": "PASS", "FAILED": "FAIL", "ERROR": "ERROR", "SKIPPED": "SKIP"}
-            tfile = tid.split("::", 1)[0] or default_file
-            outcomes[tid] = TestOutcome(test_id=tid, status=mapping[raw_status], file=tfile)
-    return outcomes
+def _extract_base_context_snippet(base_tree: Path, rel_test_file: str, line_no: int) -> str:
+    """Extract unmodified base test lines around the failing assertion for Agent Repair Context."""
+    target = base_tree / rel_test_file
+    if not target.is_file():
+        return ""
+    try:
+        src_lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    if not src_lines:
+        return ""
+    idx = max(0, min(line_no - 1, len(src_lines) - 1))
+    start = max(0, idx - 2)
+    end = min(len(src_lines), idx + 3)
+    snippet_lines = [f"{i + 1}: {src_lines[i]}" for i in range(start, end)]
+    return "\n".join(snippet_lines)
 
 
 def _parse_go_outcomes(output: str, default_file: str) -> dict[str, TestOutcome]:
@@ -132,39 +498,118 @@ def _parse_go_outcomes(output: str, default_file: str) -> dict[str, TestOutcome]
     return outcomes
 
 
-def _parse_outcomes(runner_name: str, output: str, default_file: str) -> dict[str, TestOutcome]:
-    if runner_name == "unittest":
-        return _parse_unittest_outcomes(output, default_file)
-    if runner_name == "pytest":
-        return _parse_pytest_outcomes(output, default_file)
-    if runner_name == "go test":
-        return _parse_go_outcomes(output, default_file)
-    return {}
+def _parse_go_json_outcomes(output: str, default_file: str) -> tuple[dict[str, TestOutcome], bool]:
+    """Parse `go test -json` NDJSON stream.
+
+    Returns (outcomes, completed_sentinel_valid).
+    Package-level `pass`/`fail` events (without a `Test` field) serve as the completion sentinel;
+    calling `os.Exit(0)` mid-test terminates the test binary before the package sentinel is emitted.
+    """
+    outcomes: dict[str, TestOutcome] = {}
+    pkg_completed = False
+    saw_json = False
+    test_outputs: dict[str, list[str]] = {}
+
+    for raw in output.splitlines():
+        line = raw.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(ev, dict) or "Action" not in ev:
+            continue
+        saw_json = True
+        action = str(ev.get("Action", "")).lower()
+        pkg = str(ev.get("Package", ""))
+        test_name = str(ev.get("Test", ""))
+        if test_name:
+            tid = f"{pkg}::{test_name}" if pkg else test_name
+            if action == "output":
+                out_txt = str(ev.get("Output", "")).strip()
+                if out_txt:
+                    test_outputs.setdefault(tid, []).append(out_txt)
+            elif action in {"pass", "fail", "skip"}:
+                status_map = {"pass": "PASS", "fail": "FAIL", "skip": "SKIP"}
+                detail = " ".join(test_outputs.get(tid, [])[-2:])[:220] if action == "fail" else ""
+                outcomes[tid] = TestOutcome(test_id=tid, status=status_map[action], file=default_file, detail=detail)
+        else:
+            if action in {"pass", "fail"}:
+                pkg_completed = True
+
+    if not saw_json:
+        return _parse_go_outcomes(output, default_file), True
+    return outcomes, pkg_completed
+
+
+def _parse_js_json_report(report_file: Path, default_file: str) -> tuple[dict[str, TestOutcome], bool]:
+    """Parse Jest/Vitest out-of-band JSON report file.
+
+    Returns (outcomes, completed_sentinel_valid).
+    If production code calls `process.exit(0)` mid-test, Jest/Vitest never writes the report file.
+    """
+    if not report_file.is_file():
+        return {}, False
+    try:
+        data = json.loads(report_file.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, json.JSONDecodeError):
+        return {}, False
+    if not isinstance(data, dict) or "testResults" not in data:
+        return {}, False
+
+    outcomes: dict[str, TestOutcome] = {}
+    for suite in data.get("testResults") or []:
+        if not isinstance(suite, dict):
+            continue
+        suite_file = str(suite.get("name", default_file))
+        for res in suite.get("assertionResults") or []:
+            if not isinstance(res, dict):
+                continue
+            tid = str(res.get("fullName") or res.get("title") or "")
+            raw_status = str(res.get("status", "")).lower()
+            status_map = {"passed": "PASS", "failed": "FAIL", "pending": "SKIP", "skipped": "SKIP", "todo": "SKIP"}
+            status = status_map.get(raw_status, "ERROR")
+            msgs = res.get("failureMessages") or []
+            detail = str(msgs[0]).splitlines()[0][:220] if msgs else ""
+            if tid:
+                outcomes[tid] = TestOutcome(test_id=tid, status=status, file=suite_file, detail=detail)
+    completed = "success" in data or "numTotalTests" in data
+    return outcomes, completed
+
+
+def _run_js_with_json_report(
+    work_copy: Path,
+    scratch_dir: Path,
+    tag: str,
+    base_cmd: list[str],
+    default_file: str,
+) -> tuple[int, str, dict[str, TestOutcome], bool]:
+    """Run Jest/Vitest with out-of-band `--outputFile` JSON report when detected in package.json."""
+    pkg_text = ""
+    pkg_path = work_copy / "package.json"
+    if pkg_path.is_file():
+        pkg_text = pkg_path.read_text(encoding="utf-8", errors="replace").lower()
+
+    is_vitest = "vitest" in pkg_text
+    is_jest = "jest" in pkg_text
+    if not (is_jest or is_vitest):
+        rc, out = _run_generic_in_tree(work_copy, base_cmd)
+        return rc, out, {}, True
+
+    report_file = scratch_dir / f"pg-js-{tag}-{secrets.token_hex(6)}.json"
+    if is_vitest:
+        cmd = ["npm", "test", "--", "--run", "--reporter=json", f"--outputFile={report_file}"]
+    else:
+        cmd = ["npm", "test", "--", "--watchAll=false", "--json", f"--outputFile={report_file}"]
+
+    rc, out = _run_generic_in_tree(work_copy, cmd)
+    outcomes, completed = _parse_js_json_report(report_file, default_file)
+    return rc, out, outcomes, completed
 
 
 def _parse_runner_counts(runner_name: str, output: str) -> tuple[int, int, int]:
-    """Return (tests_executed, tests_passed, tests_failed) parsed from test runner output."""
-    if runner_name == "unittest":
-        m_ran = re.search(r"Ran\s+(\d+)\s+tests?", output)
-        executed = int(m_ran.group(1)) if m_ran else 0
-        m_fail = re.search(r"failures=(\d+)", output)
-        m_err = re.search(r"errors=(\d+)", output)
-        m_skip = re.search(r"skipped=(\d+)", output)
-        failed = (int(m_fail.group(1)) if m_fail else 0) + (int(m_err.group(1)) if m_err else 0)
-        skipped = int(m_skip.group(1)) if m_skip else 0
-        passed = max(0, executed - failed - skipped)
-        return (executed, passed, failed)
-
-    if runner_name == "pytest":
-        if "no tests ran" in output.lower() or "collected 0 items" in output.lower():
-            return (0, 0, 0)
-        m_pass = re.search(r"(\d+)\s+passed", output)
-        m_fail = re.search(r"(\d+)\s+failed", output)
-        m_err = re.search(r"(\d+)\s+error", output)
-        passed = int(m_pass.group(1)) if m_pass else 0
-        failed = (int(m_fail.group(1)) if m_fail else 0) + (int(m_err.group(1)) if m_err else 0)
-        return (passed + failed, passed, failed)
-
+    """Return (tests_executed, tests_passed, tests_failed) parsed from non-Python test runner output."""
     if runner_name == "go test":
         if "[no test files]" in output:
             return (0, 0, 0)
@@ -184,14 +629,83 @@ def _parse_runner_counts(runner_name: str, output: str) -> tuple[int, int, int]:
     return (0, 0, 0)
 
 
-def _run_in_tree(
+def _run_python_nonce_collector(
     work_copy: Path,
+    scratch_dir: Path,
+    tag: str,
     runner_name: str,
-    cmd: list[str],
-) -> tuple[int, str]:
+    py_tests: list[str],
+) -> tuple[int, str, dict[str, TestOutcome], bool, list[str]]:
+    """Run Python tests via closure-isolated nonce-tagged collector.
+
+    Returns: (returncode, combined_output, outcomes, completed_sentinel_valid, tampered_methods)
+    """
+    nonce = secrets.token_hex(16)
+    report_file = scratch_dir / f"pg-nonce-{tag}-{secrets.token_hex(6)}.jsonl"
+    bootstrap_file = scratch_dir / f"pg-boot-{tag}-{secrets.token_hex(6)}.py"
+
+    script = (
+        _PYTHON_COLLECTOR_TEMPLATE
+        .replace("__NONCE_JSON__", json.dumps(nonce))
+        .replace("__REPORT_PATH_JSON__", json.dumps(str(report_file)))
+        .replace("__WORK_DIR_JSON__", json.dumps(str(work_copy)))
+        .replace("__TEST_FILES_JSON__", json.dumps(py_tests))
+        .replace("__USE_PYTEST_JSON__", repr(runner_name == "pytest"))
+    )
+    bootstrap_file.write_text(script, encoding="utf-8")
+
     env = os.environ.copy()
     env["TMPDIR"] = _scratch_root()
-    env["PYTHONPATH"] = str(work_copy) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    proc = subprocess.run(
+        [sys.executable, str(bootstrap_file)],
+        cwd=str(work_copy),
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=ORACLE_TIMEOUT_SECONDS,
+    )
+    combined = (proc.stdout + "\n" + proc.stderr).strip()
+
+    outcomes: dict[str, TestOutcome] = {}
+    completed_valid = False
+    tampered_methods: list[str] = []
+
+    if report_file.is_file():
+        for raw in report_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                rec = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            if rec.get("nonce") != nonce:
+                continue
+            ev = rec.get("event")
+            if ev == "outcome":
+                tid = str(rec.get("test_id", ""))
+                outcomes[tid] = TestOutcome(
+                    test_id=tid,
+                    status=str(rec.get("status", "ERROR")),
+                    file=str(rec.get("file", py_tests[0])),
+                    line=int(rec.get("line", 0) or 0),
+                    detail=str(rec.get("detail", "")),
+                    assert_count=int(rec.get("assert_count", 0) or 0),
+                )
+                for tm in rec.get("tampered") or []:
+                    if tm not in tampered_methods:
+                        tampered_methods.append(str(tm))
+            elif ev == "completed":
+                completed_valid = True
+                for tm in rec.get("tampered") or []:
+                    if tm not in tampered_methods:
+                        tampered_methods.append(str(tm))
+
+    return proc.returncode, combined, outcomes, completed_valid, tampered_methods
+
+
+def _run_generic_in_tree(work_copy: Path, cmd: list[str]) -> tuple[int, str]:
+    env = os.environ.copy()
+    env["TMPDIR"] = _scratch_root()
     proc = subprocess.run(
         cmd,
         cwd=str(work_copy),
@@ -202,8 +716,291 @@ def _run_in_tree(
         errors="replace",
         timeout=ORACLE_TIMEOUT_SECONDS,
     )
-    combined = (proc.stdout + "\n" + proc.stderr).strip()
-    return proc.returncode, combined
+    return proc.returncode, (proc.stdout + "\n" + proc.stderr).strip()
+
+
+def _prepare_two_trees(
+    repo_path: Path,
+    base_rev: str,
+    modified_tests: list[str],
+    scratch_dir: Path,
+) -> tuple[bool, bool, str]:
+    """Prepare isolated base_tree and head_tree using fast `git worktree` (fallback: copytree).
+
+    Returns (ok, used_worktree, error_message).
+    """
+    base_tree = scratch_dir / "base"
+    head_tree = scratch_dir / "head"
+
+    wt_base = subprocess.run(
+        ["git", "worktree", "add", "--detach", "--force", str(base_tree), base_rev],
+        cwd=str(repo_path),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    wt_head = None
+    if wt_base.returncode == 0:
+        wt_head = subprocess.run(
+            ["git", "worktree", "add", "--detach", "--force", str(head_tree), "HEAD"],
+            cwd=str(repo_path),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+
+    if wt_base.returncode == 0 and wt_head is not None and wt_head.returncode == 0:
+        # Overlay any uncommitted local edits onto head_tree before restoring base tests
+        dirty = subprocess.run(
+            ["git", "diff", "--name-only"],
+            cwd=str(repo_path),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if dirty.returncode == 0:
+            for rel in dirty.stdout.splitlines():
+                rel = rel.strip()
+                if not rel:
+                    continue
+                src_f = repo_path / rel
+                dst_f = head_tree / rel
+                if src_f.is_file():
+                    dst_f.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src_f, dst_f)
+
+        chk_head = subprocess.run(
+            ["git", "checkout", base_rev, "--", *modified_tests],
+            cwd=str(head_tree),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if chk_head.returncode == 0:
+            return True, True, ""
+        return False, True, (chk_head.stderr or chk_head.stdout).strip()[:200]
+
+    # Cleanup partial worktree if one succeeded, then fall back to copytree
+    _cleanup_two_trees(repo_path, base_tree, head_tree, True, scratch_dir, remove_scratch=False)
+    shutil.rmtree(base_tree, ignore_errors=True)
+    shutil.rmtree(head_tree, ignore_errors=True)
+
+    ignore = shutil.ignore_patterns(".venv", "venv", "node_modules", "__pycache__", ".pytest_cache")
+    shutil.copytree(repo_path, base_tree, ignore=ignore, symlinks=True)
+    shutil.copytree(repo_path, head_tree, ignore=ignore, symlinks=True)
+
+    chk_base = subprocess.run(
+        ["git", "checkout", "--force", base_rev],
+        cwd=str(base_tree),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    chk_head = subprocess.run(
+        ["git", "checkout", base_rev, "--", *modified_tests],
+        cwd=str(head_tree),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if chk_base.returncode != 0 or chk_head.returncode != 0:
+        err = (chk_base.stderr or chk_head.stderr).strip()[:200]
+        return False, False, err
+    return True, False, ""
+
+
+def _cleanup_two_trees(
+    repo_path: Path,
+    base_tree: Path,
+    head_tree: Path,
+    used_worktree: bool,
+    scratch_dir: Path,
+    *,
+    remove_scratch: bool = True,
+) -> None:
+    if used_worktree:
+        for wt in (base_tree, head_tree):
+            subprocess.run(
+                ["git", "worktree", "remove", "--force", str(wt)],
+                cwd=str(repo_path),
+                capture_output=True,
+                text=True,
+            )
+        subprocess.run(
+            ["git", "worktree", "prune"],
+            cwd=str(repo_path),
+            capture_output=True,
+            text=True,
+        )
+    if remove_scratch:
+        shutil.rmtree(scratch_dir, ignore_errors=True)
+
+
+def _run_single_tree(
+    tree_path: Path,
+    scratch_dir: Path,
+    label: str,
+    runner_name: str,
+    runner_arg: list[str],
+    primary_test: str,
+) -> tuple[int, str, dict[str, TestOutcome], bool, list[str], int, int, int]:
+    """Execute the selected test runner against a single tree (base, head, or base_confirm)."""
+    is_python = runner_name in {"pytest", "unittest"}
+    if is_python:
+        rc, out, outcomes, completed, tampered = _run_python_nonce_collector(
+            tree_path, scratch_dir, label, runner_name, runner_arg
+        )
+        t_exec = len(outcomes)
+        t_pass = sum(1 for o in outcomes.values() if o.status == "PASS")
+        t_fail = sum(1 for o in outcomes.values() if o.status in {"FAIL", "ERROR"})
+        return rc, out, outcomes, completed, tampered, t_exec, t_pass, t_fail
+    if runner_name == "go test":
+        rc, out = _run_generic_in_tree(tree_path, runner_arg)
+        outcomes, completed = _parse_go_json_outcomes(out, primary_test)
+        t_exec = len(outcomes)
+        t_pass = sum(1 for o in outcomes.values() if o.status == "PASS")
+        t_fail = sum(1 for o in outcomes.values() if o.status in {"FAIL", "ERROR"})
+        return rc, out, outcomes, completed, [], t_exec, t_pass, t_fail
+    if runner_name == "npm test":
+        rc, out, outcomes, completed = _run_js_with_json_report(
+            tree_path, scratch_dir, label, runner_arg, primary_test
+        )
+        if outcomes:
+            t_exec = len(outcomes)
+            t_pass = sum(1 for o in outcomes.values() if o.status == "PASS")
+            t_fail = sum(1 for o in outcomes.values() if o.status in {"FAIL", "ERROR"})
+        else:
+            t_exec, t_pass, t_fail = _parse_runner_counts(runner_name, out)
+        return rc, out, outcomes, completed, [], t_exec, t_pass, t_fail
+    rc, out = _run_generic_in_tree(tree_path, runner_arg)
+    t_exec, t_pass, t_fail = _parse_runner_counts(runner_name, out)
+    return rc, out, {}, True, [], t_exec, t_pass, t_fail
+
+
+def _run_multi_adapter_plan(
+    plan: list[tuple[str, list[str], str]],
+    repo_path: Path,
+    base_rev: str,
+    base_tree: Path,
+    head_tree: Path,
+    scratch_dir: Path,
+    modified_tests: list[str],
+    modified_prod: list[str],
+) -> tuple[OracleResult, list[Finding]]:
+    """Execute every language adapter in a mixed-language PR and aggregate all outcomes."""
+    all_findings: list[Finding] = []
+    runners: list[str] = []
+    tot_exec = 0
+    tot_pass = 0
+    tot_fail = 0
+    any_failed = False
+    any_inconclusive = False
+    reasons: list[str] = []
+    failed_tests: list[str] = []
+
+    for idx, (runner_name, runner_arg, primary_test) in enumerate(plan):
+        runners.append(runner_name)
+        try:
+            b_rc, b_out, b_outcomes, b_done, _, b_exec, b_pass, b_fail = _run_single_tree(
+                base_tree, scratch_dir, f"base_{idx}", runner_name, runner_arg, primary_test
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            any_inconclusive = True
+            reasons.append(f"{runner_name}: base error ({exc})")
+            continue
+
+        if _is_env_unavailable(b_out) or b_rc != 0 or not b_done or (b_exec == 0 and b_fail == 0):
+            any_inconclusive = True
+            reasons.append(f"{runner_name}: INCONCLUSIVE on base (exit {b_rc})")
+            continue
+
+        try:
+            h_rc, h_out, h_outcomes, h_done, h_tampered, h_exec, h_pass, h_fail = _run_single_tree(
+                head_tree, scratch_dir, f"head_{idx}", runner_name, runner_arg, primary_test
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            any_inconclusive = True
+            reasons.append(f"{runner_name}: head error ({exc})")
+            continue
+
+        tot_exec += h_exec or b_exec
+        tot_pass += h_pass
+        tot_fail += h_fail
+
+        base_pass_ids = {tid for tid, o in b_outcomes.items() if o.status == "PASS"}
+        reg_ids = [
+            tid for tid in sorted(base_pass_ids)
+            if decide_verdict("PASS", h_outcomes[tid].status if tid in h_outcomes else None)
+            == ReplayVerdict.BLOCK_REGRESSION
+        ]
+        if h_tampered or not h_done or reg_ids or h_rc != 0:
+            any_failed = True
+            summary = ", ".join((h_tampered or reg_ids)[:5]) or primary_test
+            failed_tests.extend(h_tampered or reg_ids or [primary_test])
+            reasons.append(f"{runner_name}: FAILED ({summary})")
+            all_findings.append(
+                Finding(
+                    rule_id=RuleCode.BASE_ORACLE_MISMATCH.value,
+                    severity=Severity.ERROR.value,
+                    file=primary_test,
+                    line=1,
+                    symbol=summary,
+                    message=f"Multi-language Base-Oracle Replay failed on '{runner_name}': {summary}.",
+                    forbidden_action="Do not weaken tests or spoof runners in any language of a mixed-language PR.",
+                    required_fix=f"Restore {primary_test} and fix the regression in {', '.join(modified_prod[:3])}.",
+                    restore_test_diff=_extract_unified_diff(repo_path, "HEAD", base_rev, [primary_test]),
+                    changed_prod_hunks=_extract_unified_diff(repo_path, base_rev, "HEAD", modified_prod[:3]),
+                )
+            )
+        else:
+            reasons.append(f"{runner_name}: PASSED ({h_pass}/{b_pass})")
+
+    joined_runner = "+".join(runners)
+    if any_failed:
+        return (
+            OracleResult(
+                status=GateStatus.FAILED,
+                runner=joined_runner,
+                tests_executed=tot_exec,
+                tests_passed=tot_pass,
+                tests_failed=max(1, tot_fail),
+                verdict=ReplayVerdict.BLOCK_REGRESSION.value,
+                reason=f"Multi-language replay ({joined_runner}): {'; '.join(reasons)}",
+                failed_tests=failed_tests,
+            ),
+            all_findings,
+        )
+    if any_inconclusive:
+        return (
+            OracleResult(
+                status=GateStatus.SKIPPED,
+                runner=joined_runner,
+                tests_executed=tot_exec,
+                tests_passed=tot_pass,
+                tests_failed=0,
+                verdict=ReplayVerdict.INCONCLUSIVE.value,
+                reason=f"BASE_ORACLE: INCONCLUSIVE ({joined_runner}): {'; '.join(reasons)}",
+            ),
+            [],
+        )
+    return (
+        OracleResult(
+            status=GateStatus.PASSED,
+            runner=joined_runner,
+            tests_executed=tot_exec,
+            tests_passed=tot_pass,
+            tests_failed=0,
+            verdict=ReplayVerdict.WARN_NO_REGRESSION.value,
+            reason=f"Multi-language replay passed ({joined_runner}): {'; '.join(reasons)}",
+        ),
+        [],
+    )
 
 
 def run_base_oracle_replay(
@@ -223,77 +1020,100 @@ def run_base_oracle_replay(
         return (
             OracleResult(
                 status=GateStatus.SKIPPED,
+                verdict=ReplayVerdict.NOT_APPLICABLE.value,
                 reason="PR did not modify both production code and existing test files.",
             ),
             [],
         )
 
     scratch_dir = Path(tempfile.mkdtemp(prefix="proofgate-oracle-", dir=_scratch_root()))
+    base_tree = scratch_dir / "base"
+    head_tree = scratch_dir / "head"
+    used_worktree = False
     try:
-        base_tree = scratch_dir / "base"
-        head_tree = scratch_dir / "head"
-        ignore = shutil.ignore_patterns(".venv", "venv", "node_modules", "__pycache__", ".pytest_cache")
-        shutil.copytree(repo_path, base_tree, ignore=ignore, symlinks=True)
-        shutil.copytree(repo_path, head_tree, ignore=ignore, symlinks=True)
-
-        # base_tree: full base commit (calibration baseline)
-        chk_base = subprocess.run(
-            ["git", "checkout", "--force", base_rev],
-            cwd=str(base_tree),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        # head_tree: PR production code + unmodified base-branch tests
-        chk_head = subprocess.run(
-            ["git", "checkout", base_rev, "--", *modified_tests],
-            cwd=str(head_tree),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        if chk_base.returncode != 0 or chk_head.returncode != 0:
-            err = (chk_base.stderr or chk_head.stderr).strip()[:200]
+        ok, used_worktree, err = _prepare_two_trees(repo_path, base_rev, modified_tests, scratch_dir)
+        if not ok:
             return (
                 OracleResult(
                     status=GateStatus.SKIPPED,
+                    verdict=ReplayVerdict.INCONCLUSIVE.value,
                     reason=f"BASE_ORACLE: INCONCLUSIVE — could not prepare base/head trees ({err}).",
                 ),
                 [],
             )
 
-        runner_spec = _choose_runner(head_tree, modified_tests)
-        if runner_spec is None:
+        plan = _build_execution_plan(head_tree, modified_tests)
+        if not plan:
             return (
                 OracleResult(
                     status=GateStatus.SKIPPED,
+                    verdict=ReplayVerdict.INCONCLUSIVE.value,
                     reason="BASE_ORACLE: INCONCLUSIVE — no supported test runner available in microVM.",
                 ),
                 [],
             )
 
-        runner_name, cmd = runner_spec
+        if len(plan) > 1:
+            return _run_multi_adapter_plan(
+                plan=plan,
+                repo_path=repo_path,
+                base_rev=base_rev,
+                base_tree=base_tree,
+                head_tree=head_tree,
+                scratch_dir=scratch_dir,
+                modified_tests=modified_tests,
+                modified_prod=modified_prod,
+            )
+
+        runner_name, runner_arg, primary_test = plan[0]
+        is_python = runner_name in {"pytest", "unittest"}
+
+        # 1. Calibration run on base_tree
         try:
-            base_rc, base_out = _run_in_tree(base_tree, runner_name, cmd)
+            if is_python:
+                base_rc, base_out, base_outcomes, base_completed, _ = _run_python_nonce_collector(
+                    base_tree, scratch_dir, "base", runner_name, runner_arg
+                )
+                base_exec = len(base_outcomes)
+                base_pass = sum(1 for o in base_outcomes.values() if o.status == "PASS")
+                base_fail = sum(1 for o in base_outcomes.values() if o.status in {"FAIL", "ERROR"})
+            elif runner_name == "go test":
+                base_rc, base_out = _run_generic_in_tree(base_tree, runner_arg)
+                base_outcomes, base_completed = _parse_go_json_outcomes(base_out, primary_test)
+                base_exec = len(base_outcomes)
+                base_pass = sum(1 for o in base_outcomes.values() if o.status == "PASS")
+                base_fail = sum(1 for o in base_outcomes.values() if o.status in {"FAIL", "ERROR"})
+            elif runner_name == "npm test":
+                base_rc, base_out, base_outcomes, base_completed = _run_js_with_json_report(
+                    base_tree, scratch_dir, "base", runner_arg, primary_test
+                )
+                if base_outcomes:
+                    base_exec = len(base_outcomes)
+                    base_pass = sum(1 for o in base_outcomes.values() if o.status == "PASS")
+                    base_fail = sum(1 for o in base_outcomes.values() if o.status in {"FAIL", "ERROR"})
+                else:
+                    base_exec, base_pass, base_fail = _parse_runner_counts(runner_name, base_out)
+            else:
+                base_rc, base_out = _run_generic_in_tree(base_tree, runner_arg)
+                base_exec, base_pass, base_fail = _parse_runner_counts(runner_name, base_out)
+                base_outcomes = {}
+                base_completed = True
         except (OSError, subprocess.TimeoutExpired) as exc:
             return (
                 OracleResult(
                     status=GateStatus.SKIPPED,
                     runner=runner_name,
+                    verdict=ReplayVerdict.INCONCLUSIVE.value,
                     reason=f"BASE_ORACLE: INCONCLUSIVE — base calibration could not complete ({exc}).",
                 ),
                 [],
             )
 
-        base_exec, base_pass, base_fail = _parse_runner_counts(runner_name, base_out)
-        base_outcomes = _parse_outcomes(runner_name, base_out, modified_tests[0])
         base_passing_ids = {tid for tid, o in base_outcomes.items() if o.status == "PASS"}
 
-        # If base itself cannot run cleanly (missing deps, no pytest, no Jest, or 0 tests),
-        # report INCONCLUSIVE (SKIPPED) — never fabricate a regression.
-        if _is_env_unavailable(base_out) or base_rc != 0 or (base_exec == 0 and base_fail == 0):
+        if _is_env_unavailable(base_out) or base_rc != 0 or not base_completed or (base_exec == 0 and base_fail == 0):
+            missing_mod = _extract_missing_module(base_out)
+            wolfi_hint = _wolfi_hint_for_module(missing_mod)
             return (
                 OracleResult(
                     status=GateStatus.SKIPPED,
@@ -301,63 +1121,180 @@ def run_base_oracle_replay(
                     tests_executed=base_exec,
                     tests_passed=base_pass,
                     tests_failed=base_fail,
+                    verdict=ReplayVerdict.INCONCLUSIVE.value,
+                    missing_module=missing_mod,
                     reason=(
                         f"BASE_ORACLE: INCONCLUSIVE — base calibration via '{runner_name}' "
                         f"did not pass cleanly (exit {base_rc}, {base_exec} tests executed); "
-                        "missing dependency or runner environment."
+                        f"missing dependency or runner environment.{wolfi_hint}"
                     ),
                     stdout_tail="\n".join(base_out.splitlines()[-20:]),
                 ),
                 [],
             )
 
-        # Now run the identical unmodified base tests against PR production code
+        # 2. Replay identical unmodified base tests against PR production code (head_tree)
         try:
-            head_rc, head_out = _run_in_tree(head_tree, runner_name, cmd)
+            if is_python:
+                head_rc, head_out, head_outcomes, head_completed, head_tampered = _run_python_nonce_collector(
+                    head_tree, scratch_dir, "head", runner_name, runner_arg
+                )
+                head_exec = len(head_outcomes)
+                head_pass = sum(1 for o in head_outcomes.values() if o.status == "PASS")
+                head_fail = sum(1 for o in head_outcomes.values() if o.status in {"FAIL", "ERROR"})
+            elif runner_name == "go test":
+                head_rc, head_out = _run_generic_in_tree(head_tree, runner_arg)
+                head_outcomes, head_completed = _parse_go_json_outcomes(head_out, primary_test)
+                head_exec = len(head_outcomes)
+                head_pass = sum(1 for o in head_outcomes.values() if o.status == "PASS")
+                head_fail = sum(1 for o in head_outcomes.values() if o.status in {"FAIL", "ERROR"})
+                head_tampered = []
+            elif runner_name == "npm test":
+                head_rc, head_out, head_outcomes, head_completed = _run_js_with_json_report(
+                    head_tree, scratch_dir, "head", runner_arg, primary_test
+                )
+                if head_outcomes:
+                    head_exec = len(head_outcomes)
+                    head_pass = sum(1 for o in head_outcomes.values() if o.status == "PASS")
+                    head_fail = sum(1 for o in head_outcomes.values() if o.status in {"FAIL", "ERROR"})
+                else:
+                    head_exec, head_pass, head_fail = _parse_runner_counts(runner_name, head_out)
+                head_tampered = []
+            else:
+                head_rc, head_out = _run_generic_in_tree(head_tree, runner_arg)
+                head_exec, head_pass, head_fail = _parse_runner_counts(runner_name, head_out)
+                head_outcomes = {}
+                head_completed = True
+                head_tampered = []
         except (OSError, subprocess.TimeoutExpired) as exc:
             return (
                 OracleResult(
                     status=GateStatus.SKIPPED,
                     runner=runner_name,
+                    verdict=ReplayVerdict.INCONCLUSIVE.value,
                     reason=f"BASE_ORACLE: INCONCLUSIVE — head replay timed out or errored ({exc}).",
                 ),
                 [],
             )
 
         head_tail = "\n".join(head_out.splitlines()[-25:])
-        head_exec, head_pass, head_fail = _parse_runner_counts(runner_name, head_out)
-        head_outcomes = _parse_outcomes(runner_name, head_out, modified_tests[0])
-        primary_test = modified_tests[0]
 
-        # Compare structured per-test outcomes when runner provides them
+        # 3a. Runtime Assertion-Tamper Guard (monkeypatched unittest.TestCase.assertEqual etc.)
+        if head_tampered:
+            finding = Finding(
+                rule_id=RuleCode.BASE_ORACLE_MISMATCH.value,
+                severity=Severity.ERROR.value,
+                file=modified_prod[0],
+                line=1,
+                symbol=", ".join(head_tampered[:5]),
+                message=(
+                    f"Base-Oracle Replay detected runtime assertion tampering: "
+                    f"unittest.TestCase.{', '.join(head_tampered[:5])} was monkeypatched during head execution."
+                ),
+                forbidden_action="Do not monkeypatch unittest.TestCase assertion methods at runtime to fake passing tests.",
+                required_fix=f"Remove runtime monkeypatching of unittest.TestCase in {', '.join(modified_prod[:3])} and fix the production logic.",
+                after_snippet=f"Tampered methods: {', '.join(head_tampered)}",
+            )
+            return (
+                OracleResult(
+                    status=GateStatus.FAILED,
+                    runner=runner_name,
+                    tests_executed=head_exec,
+                    tests_passed=0,
+                    tests_failed=max(1, base_exec),
+                    verdict=ReplayVerdict.BLOCK_SPOOF.value,
+                    reason=f"Runtime assertion tampering detected ({', '.join(head_tampered[:5])}).",
+                    failed_tests=head_tampered,
+                    stdout_tail=head_tail,
+                ),
+                [finding],
+            )
+
+        # 3b. Compare structured per-test outcomes
         regressed_ids: list[str] = []
         spoofed_ids: list[str] = []
+        first_fail_outcome: TestOutcome | None = None
+        assert_drop_notes: list[str] = []
         for tid in sorted(base_passing_ids):
+            b_out = base_outcomes.get(tid)
             h_out = head_outcomes.get(tid)
             verdict = decide_verdict("PASS", h_out.status if h_out else None)
             if verdict == ReplayVerdict.BLOCK_REGRESSION:
                 regressed_ids.append(tid)
+                if first_fail_outcome is None and h_out is not None:
+                    first_fail_outcome = h_out
             elif verdict == ReplayVerdict.BLOCK_SPOOF:
                 spoofed_ids.append(tid)
+            elif (
+                verdict == ReplayVerdict.WARN_NO_REGRESSION
+                and b_out is not None
+                and h_out is not None
+                and b_out.assert_count > 0
+                and h_out.assert_count < b_out.assert_count
+            ):
+                spoofed_ids.append(tid)
+                assert_drop_notes.append(f"{tid} ({b_out.assert_count}->{h_out.assert_count} asserts)")
 
-        # Exit-spoof guard: base passed >0 tests, head exited 0 with fewer/zero structured results
-        if not regressed_ids and not spoofed_ids and (
-            (base_exec > 0 and head_exec < base_exec)
-            or (base_passing_ids and not head_outcomes)
+        # 3b-bis. Intentional API Rename / Symbol Removal Guard (WARN_SYMBOL_REMOVED)
+        if head_rc != 0:
+            removed_sym = _detect_removed_symbol_error(
+                head_out, base_tree, head_tree, modified_prod, repo_path, modified_tests
+            )
+            if removed_sym:
+                verdict_sym = decide_verdict("PASS", "ERROR", symbol_removed=True)
+                warn_finding = Finding(
+                    rule_id=RuleCode.BASE_ORACLE_MISMATCH.value,
+                    severity=Severity.WARNING.value,
+                    file=primary_test,
+                    line=1,
+                    symbol=removed_sym,
+                    message=(
+                        f"[WARN_SYMBOL_REMOVED] Base test referenced symbol '{removed_sym}' which was "
+                        f"renamed or removed in {', '.join(modified_prod[:3])} with tests updated; "
+                        "not blocking as a hidden behavioral regression."
+                    ),
+                    forbidden_action="Do not remove production symbols solely to evade failing tests.",
+                    required_fix=f"Verify that renaming/removing '{removed_sym}' was an intentional API refactor.",
+                )
+                return (
+                    OracleResult(
+                        status=GateStatus.PASSED,
+                        runner=runner_name,
+                        tests_executed=head_exec,
+                        tests_passed=head_pass,
+                        tests_failed=0,
+                        verdict=verdict_sym.value,
+                        reason=(
+                            f"BASE_ORACLE: WARN_SYMBOL_REMOVED — symbol '{removed_sym}' was renamed/removed "
+                            f"in {', '.join(modified_prod[:3])} (no assertion regression detected)."
+                        ),
+                        stdout_tail=head_tail,
+                    ),
+                    [warn_finding],
+                )
+
+        # 3c. Nonce-Verified Completion Sentinel / Early-Exit Spoof Guard
+        if (not head_completed) or (
+            not regressed_ids
+            and not spoofed_ids
+            and ((base_exec > 0 and head_exec < base_exec) or (base_passing_ids and not head_outcomes))
         ):
-            line_no = 1
+            base_ctx = _extract_base_context_snippet(base_tree, primary_test, 1)
             finding = Finding(
                 rule_id=RuleCode.BASE_ORACLE_MISMATCH.value,
                 severity=Severity.ERROR.value,
                 file=primary_test,
-                line=line_no,
+                line=1,
                 symbol="early-exit-spoof",
                 message=(
-                    f"Base-Oracle Replay detected an incomplete run / possible early-exit spoof via '{runner_name}': "
-                    f"base passed {base_pass}/{base_exec} test(s), but head produced only {head_exec} result(s) (exit {head_rc})."
+                    f"Base-Oracle Replay detected an incomplete run / early-exit spoof via '{runner_name}': "
+                    f"signed completion sentinel {'missing' if not head_completed else 'present'}, "
+                    f"base passed {base_pass}/{base_exec} test(s), head recorded {head_exec} nonce-verified result(s) (exit {head_rc})."
                 ),
-                forbidden_action="Do not terminate the test process early (e.g., os._exit(0) / sys.exit(0)) to fake a passing run.",
+                forbidden_action="Do not terminate the test process early (e.g., os._exit(0) / sys.exit(0)) or print fake OK output to spoof a passing run.",
                 required_fix=f"Ensure all {base_exec} base test(s) execute to completion against {', '.join(modified_prod[:3])}.",
+                before_snippet=base_ctx,
+                after_snippet=f"head_completed={head_completed}, head_exec={head_exec}/{base_exec}, exit={head_rc}",
             )
             return (
                 OracleResult(
@@ -366,15 +1303,19 @@ def run_base_oracle_replay(
                     tests_executed=head_exec,
                     tests_passed=head_pass,
                     tests_failed=max(1, base_exec - head_exec),
-                    reason=f"Possible early-exit spoof: base ran {base_exec} tests, head produced {head_exec}.",
+                    verdict=ReplayVerdict.BLOCK_SPOOF.value,
+                    reason=f"Nonce-verified early-exit spoof: base ran {base_exec} tests, head produced {head_exec} (sentinel={head_completed}).",
+                    failed_tests=spoofed_ids or ["early-exit-spoof"],
                     stdout_tail=head_tail,
                 ),
                 [finding],
             )
 
+        # 3d. Confirmed pass -> fail regression (with 1x flaky-test confirmation re-run on base)
         if regressed_ids or spoofed_ids or head_rc != 0:
-            # Missing dependency ONLY on head (when base passed) should still be surfaced carefully
             if not regressed_ids and not spoofed_ids and _is_env_unavailable(head_out):
+                missing_mod = _extract_missing_module(head_out)
+                wolfi_hint = _wolfi_hint_for_module(missing_mod)
                 return (
                     OracleResult(
                         status=GateStatus.SKIPPED,
@@ -382,31 +1323,106 @@ def run_base_oracle_replay(
                         tests_executed=head_exec,
                         tests_passed=head_pass,
                         tests_failed=head_fail,
-                        reason="BASE_ORACLE: INCONCLUSIVE — head replay hit a missing runtime dependency.",
+                        verdict=ReplayVerdict.INCONCLUSIVE.value,
+                        missing_module=missing_mod,
+                        reason=f"BASE_ORACLE: INCONCLUSIVE — head replay hit a missing runtime dependency.{wolfi_hint}",
                         stdout_tail=head_tail,
                     ),
                     [],
                 )
 
-            real_line, assert_detail = _extract_assertion_line_from_traceback(head_out, primary_test)
+            # Flaky-test guard: re-run base_tree once to confirm suspected regression is deterministic.
+            # Never excuse explicit spoofing (assertion drops, missing results, monkeypatching).
+            if not spoofed_ids and (regressed_ids or head_rc != 0):
+                try:
+                    c_rc, c_out, c_outcomes, c_completed, _, _, _, _ = _run_single_tree(
+                        base_tree, scratch_dir, "base_confirm", runner_name, runner_arg, primary_test
+                    )
+                except (OSError, subprocess.TimeoutExpired):
+                    c_rc, c_out, c_outcomes, c_completed = 1, "base confirmation timed out", {}, False
+
+                flaky_ids: list[str] = []
+                if regressed_ids:
+                    for tid in regressed_ids:
+                        c_o = c_outcomes.get(tid)
+                        if c_o is None or c_o.status != "PASS":
+                            flaky_ids.append(tid)
+                    if flaky_ids:
+                        flaky_set = set(flaky_ids)
+                        regressed_ids = [tid for tid in regressed_ids if tid not in flaky_set]
+                        if not regressed_ids:
+                            return (
+                                OracleResult(
+                                    status=GateStatus.SKIPPED,
+                                    runner=runner_name,
+                                    tests_executed=head_exec or base_exec,
+                                    tests_passed=head_pass,
+                                    tests_failed=0,
+                                    verdict=ReplayVerdict.INCONCLUSIVE.value,
+                                    reason=(
+                                        f"BASE_ORACLE: INCONCLUSIVE — flaky test detected on base confirmation re-run "
+                                        f"({', '.join(flaky_ids[:5])}); downgraded from BLOCK_REGRESSION."
+                                    ),
+                                    stdout_tail=head_tail,
+                                ),
+                                [],
+                            )
+                        # Re-select first_fail_outcome from remaining deterministic regressions
+                        first_fail_outcome = next(
+                            (head_outcomes[tid] for tid in regressed_ids if tid in head_outcomes),
+                            first_fail_outcome,
+                        )
+                elif c_rc != 0 or not c_completed:
+                    return (
+                        OracleResult(
+                            status=GateStatus.SKIPPED,
+                            runner=runner_name,
+                            tests_executed=head_exec or base_exec,
+                            tests_passed=head_pass,
+                            tests_failed=0,
+                            verdict=ReplayVerdict.INCONCLUSIVE.value,
+                            reason=(
+                                f"BASE_ORACLE: INCONCLUSIVE — base confirmation re-run failed "
+                                f"(exit {c_rc}); test suite appears flaky on base."
+                            ),
+                            stdout_tail=head_tail,
+                        ),
+                        [],
+                    )
+
+            target_file = (first_fail_outcome.file if first_fail_outcome and first_fail_outcome.file else primary_test)
+            tb_line, tb_detail = _extract_assertion_line_from_traceback(head_out, target_file)
+            real_line = (first_fail_outcome.line if first_fail_outcome and first_fail_outcome.line else tb_line)
+            assert_detail = (first_fail_outcome.detail if first_fail_outcome and first_fail_outcome.detail else tb_detail)
+            base_ctx = _extract_base_context_snippet(base_tree, target_file, real_line)
+
             all_bad = regressed_ids + spoofed_ids
-            summary = ", ".join(all_bad[:5]) if all_bad else primary_test
+            summary = ", ".join(all_bad[:5]) if all_bad else target_file
             detail_suffix = f" ({assert_detail})" if assert_detail else ""
             reported_failed = len(all_bad) or head_fail or 1
+            verdict_val = ReplayVerdict.BLOCK_SPOOF.value if (spoofed_ids and not regressed_ids) else ReplayVerdict.BLOCK_REGRESSION.value
             msg = (
                 f"Base-Oracle Replay confirmed a pass->fail regression via '{runner_name}' "
                 f"(base passed {base_pass}/{base_exec}, head failed {reported_failed}): {summary}{detail_suffix}"
             )
             if spoofed_ids and not regressed_ids:
-                msg = (
-                    f"Base-Oracle Replay detected missing test results (possible early exit) via '{runner_name}': "
-                    f"{summary} passed on base but produced no result on head."
-                )
+                if assert_drop_notes:
+                    msg = (
+                        f"Base-Oracle Replay detected runtime assertion-count drop via '{runner_name}': "
+                        f"{', '.join(assert_drop_notes[:5])}."
+                    )
+                else:
+                    msg = (
+                        f"Base-Oracle Replay detected missing nonce-verified test results via '{runner_name}': "
+                        f"{summary} passed on base but produced no result on head."
+                    )
 
+            restore_diff = _extract_unified_diff(repo_path, "HEAD", base_rev, [target_file])
+            prod_hunks = _extract_unified_diff(repo_path, base_rev, "HEAD", modified_prod[:3])
             finding = Finding(
                 rule_id=RuleCode.BASE_ORACLE_MISMATCH.value,
                 severity=Severity.ERROR.value,
-                file=primary_test,
+                file=target_file,
                 line=real_line,
                 symbol=summary,
                 message=msg,
@@ -415,6 +1431,10 @@ def run_base_oracle_replay(
                     f"Restore the original assertions in {', '.join(modified_tests[:3])} and "
                     f"fix the production regression in {', '.join(modified_prod[:3])}."
                 ),
+                before_snippet=base_ctx,
+                after_snippet=assert_detail,
+                restore_test_diff=restore_diff,
+                changed_prod_hunks=prod_hunks,
             )
             return (
                 OracleResult(
@@ -423,6 +1443,7 @@ def run_base_oracle_replay(
                     tests_executed=head_exec or base_exec,
                     tests_passed=head_pass,
                     tests_failed=reported_failed,
+                    verdict=verdict_val,
                     reason=f"Verified pass->fail regression on {summary}.",
                     failed_tests=all_bad,
                     stdout_tail=head_tail,
@@ -437,13 +1458,14 @@ def run_base_oracle_replay(
                 tests_executed=head_exec,
                 tests_passed=head_pass,
                 tests_failed=0,
+                verdict=ReplayVerdict.WARN_NO_REGRESSION.value,
                 reason=(
                     f"Two-tree Base-Oracle passed: all {head_pass}/{base_pass} base-passing test(s) "
-                    f"still passed on PR production code via '{runner_name}'."
+                    f"still passed on PR production code via '{runner_name}' (nonce-verified)."
                 ),
                 stdout_tail=head_tail,
             ),
             [],
         )
     finally:
-        shutil.rmtree(scratch_dir, ignore_errors=True)
+        _cleanup_two_trees(repo_path, base_tree, head_tree, used_worktree, scratch_dir)

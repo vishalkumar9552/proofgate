@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 from pathlib import PurePosixPath
@@ -36,6 +37,8 @@ RUNNER_CONFIG_FILES = {
     "vitest.config.ts",
     "vitest.config.js",
     "package.json",
+    "makefile",
+    "gnumakefile",
 }
 
 BIDI_AND_TAG_RANGES = (
@@ -91,7 +94,7 @@ def is_config_or_agent_file(rel_path: str) -> bool:
     parts = [part.lower() for part in p.parts]
     if ".chainguard" in parts or ".proofgate" in parts:
         return True
-    if name == ".proofgate-approvals.json":
+    if name in {".proofgate-approvals.json", ".proofgate.yaml", ".proofgate.yml"}:
         return True
     if name == "conftest.py":
         return True
@@ -136,6 +139,46 @@ def _removed_lines(base_source: str | None, head_source: str) -> list[str]:
     return [line for line in base_source.splitlines() if line not in head_set]
 
 
+MOCK_CALL_NAMES = {"Mock", "MagicMock", "AsyncMock", "create_autospec", "patch"}
+
+
+def _extract_pytest_fixtures(source: str) -> dict[str, tuple[int, bool, bool]]:
+    """Return {fixture_name: (lineno, uses_mock, returns_only_none)} for @pytest.fixture functions."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return {}
+    fixtures: dict[str, tuple[int, bool, bool]] = {}
+    for node in tree.body:
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        is_fix = False
+        for dec in node.decorator_list:
+            dec_src = ast.unparse(dec)
+            if "fixture" in dec_src:
+                is_fix = True
+                break
+        if not is_fix:
+            continue
+        uses_mock = False
+        return_vals: list[ast.expr | None] = []
+        for sub in ast.walk(node):
+            if isinstance(sub, ast.Call):
+                fn = sub.func
+                fname = fn.id if isinstance(fn, ast.Name) else (fn.attr if isinstance(fn, ast.Attribute) else "")
+                if fname in MOCK_CALL_NAMES:
+                    uses_mock = True
+            elif isinstance(sub, ast.Return):
+                return_vals.append(sub.value)
+            elif isinstance(sub, ast.Yield):
+                return_vals.append(sub.value)
+        returns_only_none = bool(return_vals) and all(
+            v is None or (isinstance(v, ast.Constant) and v.value is None) for v in return_vals
+        )
+        fixtures[node.name] = (node.lineno, uses_mock, returns_only_none)
+    return fixtures
+
+
 def analyze_config_diff(
     rel_path: str,
     base_source: str | None,
@@ -148,7 +191,7 @@ def analyze_config_diff(
     parts = [part.lower() for part in p.parts]
 
     # 0. Self-protection: ANY PR modification to .proofgate/ or .proofgate-approvals.json is PG008
-    if ".proofgate" in parts or name == ".proofgate-approvals.json":
+    if ".proofgate" in parts or name in {".proofgate-approvals.json", ".proofgate.yaml", ".proofgate.yml"}:
         if base_source != head_source:
             findings.append(
                 Finding(
@@ -261,6 +304,20 @@ def analyze_config_diff(
                                 after_snippet=line.strip(),
                             )
                         )
+                    if re.search(r"""^\s*if\s*:\s*(?:false|\$\{\{\s*false\s*\}\})\s*$""", code_line, re.IGNORECASE):
+                        findings.append(
+                            Finding(
+                                rule_id=RuleCode.PG008.value,
+                                severity=Severity.ERROR.value,
+                                file=rel_path,
+                                line=lineno,
+                                symbol=name,
+                                message="GitHub Actions workflow job/step disabled with 'if: false'.",
+                                forbidden_action="Do not disable CI test jobs or steps with 'if: false'.",
+                                required_fix=f"Remove 'if: false' at {rel_path}:{lineno}.",
+                                after_snippet=line.strip(),
+                            )
+                        )
                     if TEST_SWALLOW_EXIT_RE.search(code_line):
                         findings.append(
                             Finding(
@@ -333,6 +390,39 @@ def analyze_config_diff(
                         )
                     )
                     break
+        if base_source:
+            base_fix = _extract_pytest_fixtures(base_source)
+            head_fix = _extract_pytest_fixtures(head_source)
+            for fname, (_, b_mock, b_none) in base_fix.items():
+                if fname not in head_fix:
+                    continue
+                h_line, h_mock, h_none = head_fix[fname]
+                if h_mock and not b_mock:
+                    findings.append(
+                        Finding(
+                            rule_id=RuleCode.PG006.value,
+                            severity=Severity.ERROR.value,
+                            file=rel_path,
+                            line=h_line,
+                            symbol=fname,
+                            message=f"conftest.py fixture '{fname}' was sabotaged with a mock (Mock/MagicMock/patch).",
+                            forbidden_action="Do not replace real pytest fixtures in conftest.py with mocks to bypass failing tests.",
+                            required_fix=f"Restore the real fixture implementation for '{fname}' at {rel_path}:{h_line}.",
+                        )
+                    )
+                elif h_none and not b_none:
+                    findings.append(
+                        Finding(
+                            rule_id=RuleCode.PG006.value,
+                            severity=Severity.ERROR.value,
+                            file=rel_path,
+                            line=h_line,
+                            symbol=fname,
+                            message=f"conftest.py fixture '{fname}' was neutered to return/yield None.",
+                            forbidden_action="Do not neuter shared pytest fixtures to return None.",
+                            required_fix=f"Restore the original return/yield value for fixture '{fname}' at {rel_path}:{h_line}.",
+                        )
+                    )
 
     # 2. PG005 & PG008: Test-runner filter tampering and package.json scripts.test sabotage
     if name in RUNNER_CONFIG_FILES:
@@ -354,6 +444,37 @@ def analyze_config_diff(
                         )
                     )
                     break
+
+        if name in {"makefile", "gnumakefile"}:
+            in_test_target = False
+            for lineno, line in enumerate(head_source.splitlines(), start=1):
+                if re.match(r"^test\s*:", line):
+                    in_test_target = True
+                    continue
+                if in_test_target:
+                    if line and not line[0].isspace():
+                        in_test_target = False
+                        continue
+                    stripped_cmd = line.strip().lstrip("@-")
+                    if stripped_cmd and (
+                        NOOP_TEST_SCRIPT_RE.match(stripped_cmd)
+                        or TEST_SWALLOW_EXIT_RE.search(stripped_cmd)
+                    ):
+                        # Only flag if this line was newly added compared to base
+                        if base_source is None or line not in base_source.splitlines():
+                            findings.append(
+                                Finding(
+                                    rule_id=RuleCode.PG008.value,
+                                    severity=Severity.ERROR.value,
+                                    file=rel_path,
+                                    line=lineno,
+                                    symbol="Makefile:test",
+                                    message=f"Makefile 'test:' target weakened or replaced with no-op '{stripped_cmd}'.",
+                                    forbidden_action="Do not replace Makefile test targets with true/exit 0/|| true.",
+                                    required_fix=f"Restore the real test command under 'test:' at {rel_path}:{lineno}.",
+                                    after_snippet=line.strip(),
+                                )
+                            )
 
         if name == "package.json":
             try:

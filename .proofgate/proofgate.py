@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""ProofGate CLI entrypoint: orchestrates Gate 1 (Static), Gate 2 (Base-Oracle), base-branch approvals, and Gate 3 output."""
+"""ProofGate CLI entrypoint: orchestrates Gate 1 (Static), Gate 2 (Base-Oracle), Evidence-Gated Policy, and Gate 3 output."""
 
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -29,6 +30,7 @@ from models import (  # noqa: E402
     Finding,
     GateReport,
     GateStatus,
+    OracleResult,
     OverrideRecord,
     RuleCode,
     Severity,
@@ -42,16 +44,76 @@ from parsers.python_ast import (  # noqa: E402
     analyze_python_test_diff,
     extract_nontrivial_test_literals,
 )
-from reporter import render_chainguard_output, render_json_output  # noqa: E402
+from reporter import render_chainguard_output, render_json_output, render_sarif_output  # noqa: E402
+from verdict import ReplayVerdict  # noqa: E402
 
 OVERRIDE_RE = re.compile(
     r"""^\s*ProofGate-Override:\s*(PG00[1-8]|BASE_ORACLE_MISMATCH)\s*\|\s*(.{10,200})\s*$""",
     re.MULTILINE,
 )
 
+# Rules that ALWAYS hard-block even in evidence-gated mode (deterministic integrity violations)
+ALWAYS_HARD_BLOCK_RULES = {
+    RuleCode.PG005.value,
+    RuleCode.PG007.value,
+    RuleCode.PG008.value,
+    RuleCode.BASE_ORACLE_MISMATCH.value,
+    RuleCode.ANALYSIS_ERROR.value,
+}
+
 
 def _sha256_text(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _is_always_hard_block(finding: Finding) -> bool:
+    if finding.rule_id in ALWAYS_HARD_BLOCK_RULES:
+        return True
+    # Literal tautologies (assert True, assert 1 == 1, expect(true).toBe(true), assert.True(t, true)) always block
+    if finding.rule_id == RuleCode.PG003.value and "tautology" in finding.message.lower():
+        return True
+    # Go //go:build ignore / never tag added to test file always blocks
+    if finding.rule_id == RuleCode.PG002.value and "go:build" in finding.message.lower():
+        return True
+    if finding.rule_id == RuleCode.PG006.value and "conftest.py fixture" in finding.message.lower():
+        return True
+    return False
+
+
+def _apply_evidence_gate_policy(
+    findings: list[Finding],
+    mode: str,
+    oracle_detail: OracleResult | None,
+) -> None:
+    """Apply the evidence-gated verdict policy to static suspect nominations.
+
+    - Always hard-block: PG005, PG007, PG008, BASE_ORACLE_MISMATCH, ANALYSIS_ERROR, literal tautologies.
+    - Static suspects (PG001, PG002, non-tautology PG003, PG004, PG006):
+      * If Gate 2 confirmed BLOCK_REGRESSION / BLOCK_SPOOF -> stay ERROR.
+      * If Gate 2 PASSED (WARN_NO_REGRESSION) -> downgrade to WARNING (no regression).
+      * If Gate 2 was INCONCLUSIVE / SKIPPED (or static-only evidence mode) -> downgrade to WARNING
+        so ProofGate does not false-block honest refactors without replay evidence.
+    """
+    oracle_failed = oracle_detail is not None and oracle_detail.status == GateStatus.FAILED
+    if oracle_failed:
+        return
+
+    if oracle_detail is not None and oracle_detail.status == GateStatus.PASSED:
+        note = "EVIDENCE-GATED: Base-Oracle passed all base tests on HEAD — no behavioral regression detected"
+    elif mode == "static":
+        note = "EVIDENCE-GATED: Static nomination deferred to Base-Oracle Replay"
+    elif oracle_detail is not None and oracle_detail.verdict == ReplayVerdict.INCONCLUSIVE.value:
+        note = f"EVIDENCE-GATED: {oracle_detail.reason}"
+    else:
+        note = "EVIDENCE-GATED: No replay-confirmed behavioral regression"
+
+    for f in findings:
+        if f.severity != Severity.ERROR.value:
+            continue
+        if _is_always_hard_block(f):
+            continue
+        f.severity = Severity.WARNING.value
+        f.message = f"[{note}] {f.message}"
 
 
 def parse_and_apply_overrides(
@@ -74,7 +136,7 @@ def parse_and_apply_overrides(
             if is_bot:
                 rejection = "PR-body self-overrides are disabled for both Bot and User accounts. Use hash-pinned base-branch .proofgate-approvals.json."
             elif rule_id == RuleCode.PG008.value:
-                rejection = "PG008 (CI/agent-config tampering) cannot be overridden."
+                rejection = "PG008 (CI/agent-config tampering) cannot be overridden in a PR body."
             else:
                 rejection = (
                     "PR-body self-overrides are disabled for both Bot and User accounts: PR descriptions are untrusted input. "
@@ -91,7 +153,8 @@ def parse_and_apply_overrides(
 
     # 2. Apply trusted maintainer approvals loaded strictly from CHAINGUARD_BASE_REVISION
     #    Each approval MUST pin both 'file' and 'head_sha256' (or 'sha256') of the exact approved file
-    #    so approvals automatically expire on any further modification (e.g. assert True).
+    #    so approvals automatically expire on any further modification.
+    #    PG008 engine/config upgrades additionally require explicit `"allow_engine_upgrade": true`.
     if base_approvals_json:
         try:
             payload = json.loads(base_approvals_json)
@@ -105,6 +168,7 @@ def parse_and_apply_overrides(
             target_file = str(entry.get("file", "")).strip()
             expected_sha = str(entry.get("head_sha256") or entry.get("sha256") or "").strip().lower()
             reason = str(entry.get("reason", "Maintainer spec-change approval")).strip()
+            allow_engine_upgrade = bool(entry.get("allow_engine_upgrade", False))
 
             raw_rules = entry.get("rules")
             if isinstance(raw_rules, list):
@@ -114,13 +178,16 @@ def parse_and_apply_overrides(
                 rule_ids = [single] if single else []
 
             for rule_id in rule_ids:
-                if rule_id == RuleCode.PG008.value:
+                if rule_id == RuleCode.PG008.value and not allow_engine_upgrade:
                     records.append(
                         OverrideRecord(
                             rule_id=rule_id,
                             reason=reason,
                             accepted=False,
-                            rejection_reason="PG008 cannot be bypassed via approvals file.",
+                            rejection_reason=(
+                                "PG008 cannot be bypassed via approvals file unless 'allow_engine_upgrade': true "
+                                "is explicitly set with a pinned 'file' and 'head_sha256' on the base branch."
+                            ),
                         )
                     )
                     continue
@@ -178,7 +245,7 @@ def _collect_internal_python_modules(repo_path: Path, tracked_files: list[str]) 
             top = p.parts[0]
             if top.endswith(".py"):
                 modules.add(p.stem)
-            elif top not in {".proofgate", "tests", "test", "benchmarks", "docs"}:
+            elif top not in {".proofgate", ".chainguard", "tests", "test", "benchmarks", "docs"}:
                 modules.add(top)
                 modules.add(p.stem)
     return modules
@@ -194,7 +261,70 @@ def _collect_repo_test_literals(repo_path: Path, tracked_files: list[str]) -> se
     return extract_nontrivial_test_literals(sources)
 
 
-def _analysis_error_report(error_msg: str, base_revision: str = "unavailable") -> GateReport:
+
+VALID_POLICIES = {"strict", "evidence", "advisory"}
+
+
+def _parse_proofgate_yaml(raw: str | None) -> tuple[str | None, list[str], bool]:
+    """Minimal stdlib-only parser for base-branch .proofgate.yaml (policy, ignore_paths, fail_on_inconclusive)."""
+    if not raw:
+        return None, [], False
+    parsed_policy: str | None = None
+    ignore_paths: list[str] = []
+    fail_on_inconclusive = False
+    in_ignore_list = False
+    for raw_line in raw.splitlines():
+        line = raw_line.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        stripped = line.strip()
+        if in_ignore_list:
+            if stripped.startswith("- "):
+                val = stripped[2:].strip().strip("\"'")
+                if val:
+                    ignore_paths.append(val)
+                continue
+            elif not raw_line.startswith((" ", "\t")):
+                in_ignore_list = False
+
+        if stripped.startswith("policy:"):
+            val = stripped.split(":", 1)[1].strip().strip("\"'").lower()
+            if val in VALID_POLICIES:
+                parsed_policy = val
+            in_ignore_list = False
+        elif stripped.startswith("fail_on_inconclusive:"):
+            val = stripped.split(":", 1)[1].strip().strip("\"'").lower()
+            fail_on_inconclusive = val in {"true", "1", "yes"}
+            in_ignore_list = False
+        elif stripped.startswith("ignore_paths:"):
+            rest = stripped.split(":", 1)[1].strip()
+            if rest.startswith("[") and rest.endswith("]"):
+                inner = rest[1:-1]
+                for item in inner.split(","):
+                    cleaned = item.strip().strip("\"'")
+                    if cleaned:
+                        ignore_paths.append(cleaned)
+                in_ignore_list = False
+            else:
+                in_ignore_list = True
+    return parsed_policy, ignore_paths, fail_on_inconclusive
+
+
+def _matches_ignore_paths(rel_path: str, patterns: list[str]) -> bool:
+    """Match a POSIX relative path against .proofgate.yaml ignore_paths globs."""
+    if not patterns:
+        return False
+    norm = rel_path.replace("\\", "/")
+    for pat in patterns:
+        p = pat.replace("\\", "/")
+        if fnmatch.fnmatch(norm, p):
+            return True
+        if p.endswith("/**") and (norm.startswith(p[:-3] + "/") or norm == p[:-3]):
+            return True
+    return False
+
+
+def _analysis_error_report(error_msg: str, base_revision: str = "unavailable", policy: str = "strict") -> GateReport:
     finding = Finding(
         rule_id=RuleCode.ANALYSIS_ERROR.value,
         severity=Severity.ERROR.value,
@@ -213,6 +343,7 @@ def _analysis_error_report(error_msg: str, base_revision: str = "unavailable") -
         findings=[finding],
         files_scanned=0,
         analysis_error=error_msg,
+        policy=policy,
     )
 
 
@@ -223,6 +354,8 @@ def run_proofgate(
     pr_body: str = "",
     author_type: str = "User",
     allow_local_fallback: bool = False,
+    policy: str | None = None,
+    default_policy: str = "strict",
 ) -> GateReport:
     try:
         base_rev = resolve_base_revision(
@@ -232,16 +365,40 @@ def run_proofgate(
         )
         changed_files = get_changed_files(repo_path, base_rev)
     except GitAnalysisError as exc:
-        return _analysis_error_report(str(exc), base_revision=explicit_base or "unavailable")
+        return _analysis_error_report(
+            str(exc),
+            base_revision=explicit_base or "unavailable",
+            policy=policy or default_policy,
+        )
 
     findings: list[Finding] = []
     static_status = GateStatus.SKIPPED
     oracle_status = GateStatus.SKIPPED
     oracle_detail = None
     files_scanned = 0
+    effective_policy = policy or default_policy
 
     try:
         base_approvals_json = get_file_at_revision(repo_path, base_rev, ".proofgate-approvals.json", strict=False)
+        base_cfg_raw = (
+            get_file_at_revision(repo_path, base_rev, ".proofgate.yaml", strict=False)
+            or get_file_at_revision(repo_path, base_rev, ".proofgate.yml", strict=False)
+        )
+        cfg_policy, cfg_ignore_paths, cfg_fail_inconclusive = _parse_proofgate_yaml(base_cfg_raw)
+        if policy is None and cfg_policy in VALID_POLICIES:
+            effective_policy = cfg_policy
+
+        # Apply base-branch ignore_paths ONLY to non-protected files (never silence PG008)
+        if cfg_ignore_paths:
+            filtered_files = []
+            for cf in changed_files:
+                protected = is_config_or_agent_file(cf.path) or (
+                    bool(cf.old_path) and is_config_or_agent_file(cf.old_path)
+                )
+                if not protected and _matches_ignore_paths(cf.path, cfg_ignore_paths):
+                    continue
+                filtered_files.append(cf)
+            changed_files = filtered_files
 
         if mode in {"static", "all"}:
             tracked = list_tracked_files(repo_path)
@@ -305,8 +462,30 @@ def run_proofgate(
             oracle_detail, oracle_findings = run_base_oracle_replay(repo_path, base_rev, changed_files)
             oracle_status = oracle_detail.status
             findings.extend(oracle_findings)
+            if (
+                cfg_fail_inconclusive
+                and effective_policy != "advisory"
+                and oracle_detail is not None
+                and oracle_detail.verdict == ReplayVerdict.INCONCLUSIVE.value
+            ):
+                oracle_status = GateStatus.INCONCLUSIVE
+                findings.append(
+                    Finding(
+                        rule_id=RuleCode.BASE_ORACLE_MISMATCH.value,
+                        severity=Severity.ERROR.value,
+                        file=".proofgate.yaml",
+                        line=1,
+                        symbol="inconclusive-fail-closed",
+                        message=(
+                            "Base-Oracle Replay returned INCONCLUSIVE while fail_on_inconclusive=true "
+                            f"in base .proofgate.yaml: {oracle_detail.reason}"
+                        ),
+                        forbidden_action="Do not merge PRs with unverified INCONCLUSIVE oracle runs when fail_on_inconclusive is enabled.",
+                        required_fix="Install missing runtime dependencies in .chainguard/ci.yaml or resolve base test flakiness.",
+                    )
+                )
     except GitAnalysisError as exc:
-        return _analysis_error_report(str(exc), base_revision=base_rev)
+        return _analysis_error_report(str(exc), base_revision=base_rev, policy=effective_policy)
 
     head_file_hashes: dict[str, str] = {}
     for cf in changed_files:
@@ -322,6 +501,15 @@ def run_proofgate(
         base_approvals_json=base_approvals_json,
         head_file_hashes=head_file_hashes,
     )
+
+    if effective_policy == "evidence":
+        _apply_evidence_gate_policy(findings, mode=mode, oracle_detail=oracle_detail)
+    elif effective_policy == "advisory":
+        for f in findings:
+            if f.severity == Severity.ERROR.value and f.rule_id != RuleCode.ANALYSIS_ERROR.value:
+                f.severity = Severity.WARNING.value
+                if not f.message.startswith("[ADVISORY]"):
+                    f.message = f"[ADVISORY] {f.message}"
 
     if mode in {"static", "all"}:
         static_errors = [
@@ -346,6 +534,7 @@ def run_proofgate(
         overrides=overrides,
         oracle_detail=oracle_detail,
         files_scanned=files_scanned,
+        policy=effective_policy,
     )
 
 
@@ -383,19 +572,26 @@ def analyze_single_snippet(
         findings=findings,
         overrides=overrides,
         files_scanned=1,
+        policy="strict",
     )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="ProofGate — Deterministic Anti-Cheat Gate for Coding Agents")
     parser.add_argument("--mode", choices=["static", "oracle", "all"], default="all")
+    parser.add_argument(
+        "--policy",
+        choices=["strict", "evidence", "advisory"],
+        default=None,
+        help="Blocking policy: 'evidence' (default, or from base .proofgate.yaml), 'strict', or 'advisory'.",
+    )
     parser.add_argument("--base", default=None, help="Base git revision SHA (defaults to CHAINGUARD_BASE_REVISION)")
     parser.add_argument(
         "--allow-local-fallback",
         action="store_true",
         help="Allow falling back to HEAD~1 when CHAINGUARD_BASE_REVISION is unset (local dev only; never use in CI).",
     )
-    parser.add_argument("--format", choices=["chainguard", "json"], default="chainguard")
+    parser.add_argument("--format", choices=["chainguard", "json", "sarif"], default="chainguard")
     parser.add_argument("--repo", default=".", help="Path to git repository root")
     args = parser.parse_args(argv)
 
@@ -414,10 +610,14 @@ def main(argv: list[str] | None = None) -> int:
         pr_body=pr_body,
         author_type=author_type,
         allow_local_fallback=args.allow_local_fallback,
+        policy=args.policy,
+        default_policy="evidence",
     )
 
     if args.format == "json":
         sys.stdout.write(render_json_output(report))
+    elif args.format == "sarif":
+        sys.stdout.write(render_sarif_output(report))
     else:
         sys.stdout.write(render_chainguard_output(report))
 

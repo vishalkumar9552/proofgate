@@ -17,6 +17,7 @@ class ReplayVerdict(str, Enum):
     WARN_NO_REGRESSION = "WARN_NO_REGRESSION"  # base PASS -> head PASS
     WARN_SYMBOL_REMOVED = "WARN_SYMBOL_REMOVED"  # base PASS -> target symbol removed
     INCONCLUSIVE = "INCONCLUSIVE"          # base failed or could not run
+    NOT_APPLICABLE = "NOT_APPLICABLE"
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,7 @@ class TestOutcome:
     file: str = ""
     line: int = 0
     detail: str = ""
+    assert_count: int = 0
 
 
 def decide_verdict(
