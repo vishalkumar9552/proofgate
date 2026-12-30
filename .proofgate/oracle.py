@@ -212,23 +212,24 @@ def run_base_oracle_replay(
         tail = "\n".join(combined.splitlines()[-25:])
         executed, passed, failed_count = _parse_runner_counts(runner_name, combined)
 
-        if proc.returncode == 0:
-            if executed == 0:
-                return (
-                    OracleResult(
-                        status=GateStatus.SKIPPED,
-                        runner=runner_name,
-                        tests_executed=0,
-                        tests_passed=0,
-                        tests_failed=0,
-                        reason=(
-                            f"BASE_ORACLE: SKIPPED — '{runner_name}' exited 0 but executed 0 tests "
-                            "(e.g., pytest-style functions under unittest fallback); behavioral replay was not verified."
-                        ),
-                        stdout_tail=tail,
+        if executed == 0 and failed_count == 0 and (proc.returncode in {0, 5} or "NO TESTS RAN" in combined.upper()):
+            return (
+                OracleResult(
+                    status=GateStatus.SKIPPED,
+                    runner=runner_name,
+                    tests_executed=0,
+                    tests_passed=0,
+                    tests_failed=0,
+                    reason=(
+                        f"BASE_ORACLE: SKIPPED — '{runner_name}' exited {proc.returncode} with 0 tests executed "
+                        "(e.g., pytest-style functions under unittest fallback); behavioral replay was not verified."
                     ),
-                    [],
-                )
+                    stdout_tail=tail,
+                ),
+                [],
+            )
+
+        if proc.returncode == 0:
             return (
                 OracleResult(
                     status=GateStatus.PASSED,
