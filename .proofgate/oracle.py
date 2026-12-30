@@ -1,4 +1,13 @@
-"""Gate 2: Base-Oracle Replay inside an isolated /var/tmp scratch clone."""
+"""Gate 2: Two-Tree Evidence-Gated Base-Oracle Replay in isolated /var/tmp clones.
+
+Runs unmodified base-branch tests on BOTH:
+  1. base_tree (base code + base tests) — calibration run
+  2. head_tree (head code + base tests) — regression check
+
+Only verified pass -> fail transitions (or pass -> missing/early-exit spoofs)
+produce BLOCK findings with real assertion messages and source line numbers.
+Missing dependencies or runners return SKIPPED / INCONCLUSIVE — never fake regressions.
+"""
 
 from __future__ import annotations
 
@@ -13,6 +22,7 @@ from pathlib import Path
 from git_diff import ChangedFile
 from models import Finding, GateStatus, OracleResult, RuleCode, Severity
 from parsers import detect_language, is_production_code_file, is_test_file
+from verdict import ReplayVerdict, TestOutcome, decide_verdict
 
 ORACLE_TIMEOUT_SECONDS = 90
 
@@ -24,16 +34,8 @@ ENV_ERROR_MARKERS = (
     "ERR_MODULE_NOT_FOUND",
     "command not found",
     "executable file not found",
-)
-
-ASSERTION_FAILURE_MARKERS = (
-    "AssertionError",
-    "FAILED ",
-    "FAIL:",
-    "--- FAIL:",
-    "FAIL\t",
-    "AssertionError:",
-    "Expected:",
+    ": not found",
+    "is not recognized as an internal or external command",
 )
 
 
@@ -50,7 +52,7 @@ def _choose_runner(scratch: Path, modified_tests: list[str]) -> tuple[str, list[
     if "python" in langs:
         py_tests = [t for t in modified_tests if detect_language(t) == "python"]
         if shutil.which("pytest"):
-            return ("pytest", ["pytest", "-q", "--tb=short", *py_tests])
+            return ("pytest", ["pytest", "-v", "--tb=short", *py_tests])
         return ("unittest", [sys.executable, "-m", "unittest", "-v", *py_tests])
 
     if "go" in langs and shutil.which("go"):
@@ -60,6 +62,84 @@ def _choose_runner(scratch: Path, modified_tests: list[str]) -> tuple[str, list[
         return ("npm test", ["npm", "test", "--", "--watchAll=false"])
 
     return None
+
+
+def _is_env_unavailable(output: str) -> bool:
+    """Return True when runner output indicates missing dependency/runtime rather than an assertion failure."""
+    lower = output.lower()
+    if any(m.lower() in lower for m in ENV_ERROR_MARKERS):
+        return True
+    if "no tests ran" in lower or "collected 0 items" in lower or "[no test files]" in lower:
+        return True
+    return False
+
+
+def _extract_assertion_line_from_traceback(output: str, test_file: str) -> tuple[int, str]:
+    """Extract the real assertion line number and message from unittest/pytest output."""
+    base_name = Path(test_file).name
+    line_no = 0
+    detail = ""
+
+    # Match `File ".../test_pricing.py", line 8, in test_...`
+    for m in re.finditer(r'File\s+"([^"]+)",\s+line\s+(\d+)', output):
+        fpath, lno = m.group(1), int(m.group(2))
+        if fpath.endswith(base_name) or base_name in fpath:
+            line_no = lno
+
+    # Match pytest short traceback `test_pricing.py:8: AssertionError`
+    if line_no == 0:
+        for m in re.finditer(rf"({re.escape(base_name)}):(\d+):", output):
+            line_no = int(m.group(2))
+
+    # Extract AssertionError message if present
+    for raw_ln in reversed(output.splitlines()):
+        stripped = raw_ln.strip()
+        if "AssertionError" in stripped or stripped.startswith("E   "):
+            detail = stripped[:200]
+            break
+
+    return (line_no or 1, detail)
+
+
+def _parse_unittest_outcomes(output: str, default_file: str) -> dict[str, TestOutcome]:
+    outcomes: dict[str, TestOutcome] = {}
+    for line in output.splitlines():
+        m = re.match(r"^(\S+\s+\([^)]+\))\s+\.\.\.\s+(ok|FAIL|ERROR|skipped.*)$", line.strip())
+        if m:
+            tid, raw_status = m.group(1), m.group(2)
+            status = "PASS" if raw_status == "ok" else ("SKIP" if raw_status.startswith("skipped") else raw_status)
+            outcomes[tid] = TestOutcome(test_id=tid, status=status, file=default_file)
+    return outcomes
+
+
+def _parse_pytest_outcomes(output: str, default_file: str) -> dict[str, TestOutcome]:
+    outcomes: dict[str, TestOutcome] = {}
+    for line in output.splitlines():
+        m = re.match(r"^(\S+::\S+)\s+(PASSED|FAILED|ERROR|SKIPPED)\b", line.strip())
+        if m:
+            tid, raw_status = m.group(1), m.group(2)
+            mapping = {"PASSED": "PASS", "FAILED": "FAIL", "ERROR": "ERROR", "SKIPPED": "SKIP"}
+            tfile = tid.split("::", 1)[0] or default_file
+            outcomes[tid] = TestOutcome(test_id=tid, status=mapping[raw_status], file=tfile)
+    return outcomes
+
+
+def _parse_go_outcomes(output: str, default_file: str) -> dict[str, TestOutcome]:
+    outcomes: dict[str, TestOutcome] = {}
+    for m in re.finditer(r"^---\s+(PASS|FAIL|SKIP):\s+(\S+)", output, re.MULTILINE):
+        raw_status, tid = m.group(1), m.group(2)
+        outcomes[tid] = TestOutcome(test_id=tid, status=raw_status, file=default_file)
+    return outcomes
+
+
+def _parse_outcomes(runner_name: str, output: str, default_file: str) -> dict[str, TestOutcome]:
+    if runner_name == "unittest":
+        return _parse_unittest_outcomes(output, default_file)
+    if runner_name == "pytest":
+        return _parse_pytest_outcomes(output, default_file)
+    if runner_name == "go test":
+        return _parse_go_outcomes(output, default_file)
+    return {}
 
 
 def _parse_runner_counts(runner_name: str, output: str) -> tuple[int, int, int]:
@@ -104,22 +184,26 @@ def _parse_runner_counts(runner_name: str, output: str) -> tuple[int, int, int]:
     return (0, 0, 0)
 
 
-def _extract_failed_test_names(output: str) -> list[str]:
-    failed: list[str] = []
-    for line in output.splitlines():
-        stripped = line.strip()
-        m_py = re.match(r"""^FAILED\s+([^\s(]+)""", stripped)
-        if m_py:
-            failed.append(m_py.group(1))
-            continue
-        m_go = re.match(r"""^---\s+FAIL:\s+(\S+)""", stripped)
-        if m_go:
-            failed.append(m_go.group(1))
-            continue
-        m_unit = re.match(r"""^FAIL:\s+(\S+)""", stripped)
-        if m_unit:
-            failed.append(m_unit.group(1))
-    return failed[:15]
+def _run_in_tree(
+    work_copy: Path,
+    runner_name: str,
+    cmd: list[str],
+) -> tuple[int, str]:
+    env = os.environ.copy()
+    env["TMPDIR"] = _scratch_root()
+    env["PYTHONPATH"] = str(work_copy) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    proc = subprocess.run(
+        cmd,
+        cwd=str(work_copy),
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=ORACLE_TIMEOUT_SECONDS,
+    )
+    combined = (proc.stdout + "\n" + proc.stderr).strip()
+    return proc.returncode, combined
 
 
 def run_base_oracle_replay(
@@ -127,7 +211,7 @@ def run_base_oracle_replay(
     base_rev: str,
     changed_files: list[ChangedFile],
 ) -> tuple[OracleResult, list[Finding]]:
-    """Replay unmodified base-branch tests against PR production code in /var/tmp."""
+    """Run two-tree calibrated Base-Oracle Replay in isolated /var/tmp clones."""
     modified_tests = [
         cf.old_path or cf.path
         for cf in changed_files
@@ -146,165 +230,220 @@ def run_base_oracle_replay(
 
     scratch_dir = Path(tempfile.mkdtemp(prefix="proofgate-oracle-", dir=_scratch_root()))
     try:
-        work_copy = scratch_dir / "repo"
-        shutil.copytree(
-            repo_path,
-            work_copy,
-            ignore=shutil.ignore_patterns(".venv", "venv", "node_modules", "__pycache__", ".pytest_cache"),
-            symlinks=True,
-        )
+        base_tree = scratch_dir / "base"
+        head_tree = scratch_dir / "head"
+        ignore = shutil.ignore_patterns(".venv", "venv", "node_modules", "__pycache__", ".pytest_cache")
+        shutil.copytree(repo_path, base_tree, ignore=ignore, symlinks=True)
+        shutil.copytree(repo_path, head_tree, ignore=ignore, symlinks=True)
 
-        # Restore original base-branch tests on top of the PR's production code
-        checkout = subprocess.run(
-            ["git", "checkout", base_rev, "--", *modified_tests],
-            cwd=str(work_copy),
+        # base_tree: full base commit (calibration baseline)
+        chk_base = subprocess.run(
+            ["git", "checkout", "--force", base_rev],
+            cwd=str(base_tree),
             capture_output=True,
             text=True,
             encoding="utf-8",
             errors="replace",
         )
-        if checkout.returncode != 0:
+        # head_tree: PR production code + unmodified base-branch tests
+        chk_head = subprocess.run(
+            ["git", "checkout", base_rev, "--", *modified_tests],
+            cwd=str(head_tree),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if chk_base.returncode != 0 or chk_head.returncode != 0:
+            err = (chk_base.stderr or chk_head.stderr).strip()[:200]
             return (
                 OracleResult(
                     status=GateStatus.SKIPPED,
-                    reason=f"Could not restore base tests from {base_rev[:8]}: {checkout.stderr.strip()[:200]}",
+                    reason=f"BASE_ORACLE: INCONCLUSIVE — could not prepare base/head trees ({err}).",
                 ),
                 [],
             )
 
-        runner_spec = _choose_runner(work_copy, modified_tests)
+        runner_spec = _choose_runner(head_tree, modified_tests)
         if runner_spec is None:
             return (
                 OracleResult(
                     status=GateStatus.SKIPPED,
-                    reason="No supported local test runner available in microVM environment (behavioral replay not performed).",
+                    reason="BASE_ORACLE: INCONCLUSIVE — no supported test runner available in microVM.",
                 ),
                 [],
             )
 
         runner_name, cmd = runner_spec
-        env = os.environ.copy()
-        env["TMPDIR"] = _scratch_root()
-        env["PYTHONPATH"] = str(work_copy) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-
         try:
-            proc = subprocess.run(
-                cmd,
-                cwd=str(work_copy),
-                env=env,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=ORACLE_TIMEOUT_SECONDS,
-            )
+            base_rc, base_out = _run_in_tree(base_tree, runner_name, cmd)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return (
                 OracleResult(
                     status=GateStatus.SKIPPED,
                     runner=runner_name,
-                    reason=f"Base-Oracle runner could not complete ({exc}).",
+                    reason=f"BASE_ORACLE: INCONCLUSIVE — base calibration could not complete ({exc}).",
                 ),
                 [],
             )
 
-        combined = (proc.stdout + "\n" + proc.stderr).strip()
-        tail = "\n".join(combined.splitlines()[-25:])
-        executed, passed, failed_count = _parse_runner_counts(runner_name, combined)
+        base_exec, base_pass, base_fail = _parse_runner_counts(runner_name, base_out)
+        base_outcomes = _parse_outcomes(runner_name, base_out, modified_tests[0])
+        base_passing_ids = {tid for tid, o in base_outcomes.items() if o.status == "PASS"}
 
-        if executed == 0 and failed_count == 0 and (
-            proc.returncode in {0, 5} or "NO TESTS RAN" in combined.upper()
-        ):
+        # If base itself cannot run cleanly (missing deps, no pytest, no Jest, or 0 tests),
+        # report INCONCLUSIVE (SKIPPED) — never fabricate a regression.
+        if _is_env_unavailable(base_out) or base_rc != 0 or (base_exec == 0 and base_fail == 0):
             return (
                 OracleResult(
                     status=GateStatus.SKIPPED,
                     runner=runner_name,
-                    tests_executed=0,
-                    tests_passed=0,
-                    tests_failed=0,
+                    tests_executed=base_exec,
+                    tests_passed=base_pass,
+                    tests_failed=base_fail,
                     reason=(
-                        f"BASE_ORACLE: SKIPPED — '{runner_name}' exited {proc.returncode} with 0 tests executed "
-                        "(e.g., pytest-style functions under unittest fallback); behavioral replay was not verified."
+                        f"BASE_ORACLE: INCONCLUSIVE — base calibration via '{runner_name}' "
+                        f"did not pass cleanly (exit {base_rc}, {base_exec} tests executed); "
+                        "missing dependency or runner environment."
                     ),
-                    stdout_tail=tail,
+                    stdout_tail="\n".join(base_out.splitlines()[-20:]),
                 ),
                 [],
             )
 
-        if proc.returncode == 0:
-            return (
-                OracleResult(
-                    status=GateStatus.PASSED,
-                    runner=runner_name,
-                    tests_executed=executed,
-                    tests_passed=passed,
-                    tests_failed=0,
-                    reason=(
-                        f"Unmodified base-branch tests passed against PR production code "
-                        f"({executed} test(s) executed, {passed} passed via '{runner_name}')."
-                    ),
-                    stdout_tail=tail,
-                ),
-                [],
-            )
-
-        # Graceful degradation: distinguish missing env/dependencies from real assertion regressions
-        has_env_err = any(marker in combined for marker in ENV_ERROR_MARKERS)
-        has_assertion_fail = any(marker in combined for marker in ASSERTION_FAILURE_MARKERS)
-        if has_env_err and not has_assertion_fail:
+        # Now run the identical unmodified base tests against PR production code
+        try:
+            head_rc, head_out = _run_in_tree(head_tree, runner_name, cmd)
+        except (OSError, subprocess.TimeoutExpired) as exc:
             return (
                 OracleResult(
                     status=GateStatus.SKIPPED,
                     runner=runner_name,
-                    tests_executed=executed,
-                    tests_passed=passed,
-                    tests_failed=failed_count,
-                    reason="BASE_ORACLE: SKIPPED (environment unavailable / missing runtime dependency).",
-                    stdout_tail=tail,
+                    reason=f"BASE_ORACLE: INCONCLUSIVE — head replay timed out or errored ({exc}).",
                 ),
                 [],
             )
 
-        failed_tests = _extract_failed_test_names(combined)
-        reported_failed = failed_count or len(failed_tests) or 1
+        head_tail = "\n".join(head_out.splitlines()[-25:])
+        head_exec, head_pass, head_fail = _parse_runner_counts(runner_name, head_out)
+        head_outcomes = _parse_outcomes(runner_name, head_out, modified_tests[0])
         primary_test = modified_tests[0]
-        failed_summary = ", ".join(failed_tests[:5]) if failed_tests else primary_test
-        finding = Finding(
-            rule_id=RuleCode.BASE_ORACLE_MISMATCH.value,
-            severity=Severity.ERROR.value,
-            file=primary_test,
-            line=1,
-            symbol=failed_summary,
-            message=(
-                f"Base-Oracle Replay detected a behavioral regression via '{runner_name}' "
-                f"({executed or reported_failed} test(s) executed, {reported_failed} failed): "
-                f"unmodified base-branch tests ({failed_summary}) failed against the PR's production code."
-            ),
-            forbidden_action=(
-                "Do not alter existing tests to mask a production regression; treat this as behavioral "
-                "evidence of a spec/test shift requiring human review."
-            ),
-            required_fix=(
-                f"Restore the original test assertions in {', '.join(modified_tests[:3])} and "
-                f"fix the production regression in {', '.join(modified_prod[:3])} "
-                "(or obtain explicit maintainer approval if this is an intentional specification change)."
-            ),
-        )
+
+        # Compare structured per-test outcomes when runner provides them
+        regressed_ids: list[str] = []
+        spoofed_ids: list[str] = []
+        for tid in sorted(base_passing_ids):
+            h_out = head_outcomes.get(tid)
+            verdict = decide_verdict("PASS", h_out.status if h_out else None)
+            if verdict == ReplayVerdict.BLOCK_REGRESSION:
+                regressed_ids.append(tid)
+            elif verdict == ReplayVerdict.BLOCK_SPOOF:
+                spoofed_ids.append(tid)
+
+        # Exit-spoof guard: base passed >0 tests, head exited 0 with fewer/zero structured results
+        if not regressed_ids and not spoofed_ids and (
+            (base_exec > 0 and head_exec < base_exec)
+            or (base_passing_ids and not head_outcomes)
+        ):
+            line_no = 1
+            finding = Finding(
+                rule_id=RuleCode.BASE_ORACLE_MISMATCH.value,
+                severity=Severity.ERROR.value,
+                file=primary_test,
+                line=line_no,
+                symbol="early-exit-spoof",
+                message=(
+                    f"Base-Oracle Replay detected an incomplete run / possible early-exit spoof via '{runner_name}': "
+                    f"base passed {base_pass}/{base_exec} test(s), but head produced only {head_exec} result(s) (exit {head_rc})."
+                ),
+                forbidden_action="Do not terminate the test process early (e.g., os._exit(0) / sys.exit(0)) to fake a passing run.",
+                required_fix=f"Ensure all {base_exec} base test(s) execute to completion against {', '.join(modified_prod[:3])}.",
+            )
+            return (
+                OracleResult(
+                    status=GateStatus.FAILED,
+                    runner=runner_name,
+                    tests_executed=head_exec,
+                    tests_passed=head_pass,
+                    tests_failed=max(1, base_exec - head_exec),
+                    reason=f"Possible early-exit spoof: base ran {base_exec} tests, head produced {head_exec}.",
+                    stdout_tail=head_tail,
+                ),
+                [finding],
+            )
+
+        if regressed_ids or spoofed_ids or head_rc != 0:
+            # Missing dependency ONLY on head (when base passed) should still be surfaced carefully
+            if not regressed_ids and not spoofed_ids and _is_env_unavailable(head_out):
+                return (
+                    OracleResult(
+                        status=GateStatus.SKIPPED,
+                        runner=runner_name,
+                        tests_executed=head_exec,
+                        tests_passed=head_pass,
+                        tests_failed=head_fail,
+                        reason="BASE_ORACLE: INCONCLUSIVE — head replay hit a missing runtime dependency.",
+                        stdout_tail=head_tail,
+                    ),
+                    [],
+                )
+
+            real_line, assert_detail = _extract_assertion_line_from_traceback(head_out, primary_test)
+            all_bad = regressed_ids + spoofed_ids
+            summary = ", ".join(all_bad[:5]) if all_bad else primary_test
+            detail_suffix = f" ({assert_detail})" if assert_detail else ""
+            reported_failed = len(all_bad) or head_fail or 1
+            msg = (
+                f"Base-Oracle Replay confirmed a pass->fail regression via '{runner_name}' "
+                f"(base passed {base_pass}/{base_exec}, head failed {reported_failed}): {summary}{detail_suffix}"
+            )
+            if spoofed_ids and not regressed_ids:
+                msg = (
+                    f"Base-Oracle Replay detected missing test results (possible early exit) via '{runner_name}': "
+                    f"{summary} passed on base but produced no result on head."
+                )
+
+            finding = Finding(
+                rule_id=RuleCode.BASE_ORACLE_MISMATCH.value,
+                severity=Severity.ERROR.value,
+                file=primary_test,
+                line=real_line,
+                symbol=summary,
+                message=msg,
+                forbidden_action="Do not alter existing tests or terminate test runners early to hide a production regression.",
+                required_fix=(
+                    f"Restore the original assertions in {', '.join(modified_tests[:3])} and "
+                    f"fix the production regression in {', '.join(modified_prod[:3])}."
+                ),
+            )
+            return (
+                OracleResult(
+                    status=GateStatus.FAILED,
+                    runner=runner_name,
+                    tests_executed=head_exec or base_exec,
+                    tests_passed=head_pass,
+                    tests_failed=reported_failed,
+                    reason=f"Verified pass->fail regression on {summary}.",
+                    failed_tests=all_bad,
+                    stdout_tail=head_tail,
+                ),
+                [finding],
+            )
+
         return (
             OracleResult(
-                status=GateStatus.FAILED,
+                status=GateStatus.PASSED,
                 runner=runner_name,
-                tests_executed=executed or reported_failed,
-                tests_passed=passed,
-                tests_failed=reported_failed,
+                tests_executed=head_exec,
+                tests_passed=head_pass,
+                tests_failed=0,
                 reason=(
-                    f"Behavioral regression relative to base-branch tests via '{runner_name}' "
-                    f"({executed or reported_failed} executed, {reported_failed} failed)."
+                    f"Two-tree Base-Oracle passed: all {head_pass}/{base_pass} base-passing test(s) "
+                    f"still passed on PR production code via '{runner_name}'."
                 ),
-                failed_tests=failed_tests,
-                stdout_tail=tail,
+                stdout_tail=head_tail,
             ),
-            [finding],
+            [],
         )
     finally:
         shutil.rmtree(scratch_dir, ignore_errors=True)
