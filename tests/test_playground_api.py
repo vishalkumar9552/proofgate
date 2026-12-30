@@ -5,6 +5,10 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
+pytest.importorskip("fastapi", reason="Optional Firedrill playground dependency not installed")
+pytest.importorskip("httpx", reason="Optional Firedrill playground dependency not installed")
 from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parent.parent
