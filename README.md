@@ -2,7 +2,7 @@
 
 **Built for [Checkmate: The AI Security Hackathon](https://www.wemakedevs.org/hackathons/checkmate) (WeMakeDevs × Chainguard, Track 02 — *The Rook: Keep Your Agent in Check* + Firedrill Side Track).**
 
-Coding agents routinely "make CI green" by weakening assertions, deleting or skipping tests, monkeypatching test runners, or editing CI/agent configs instead of fixing broken production code. **ProofGate (v5.4)** is a deterministic, zero-API-key, zero-`pip`-dependency **Chainguard Check** written in pure Python 3.13 stdlib that proves whether a PR actually hid a behavioral regression—using **isolated `git worktree` two-tree Base-Oracle Replay**, a **parent-corroborated `python3 -P` collector (zero signing keys in the child process)**, and **3-level replay scope (`targeted | impacted | full`)**—and returns a secret-redacted **JSON Agent Repair Contract** (with ready-to-apply `restore_test_diff` and `changed_prod_hunks`) plus **SARIF 2.1.0** output.
+Coding agents routinely "make CI green" by weakening assertions, deleting or skipping tests, monkeypatching test runners, or editing CI/agent configs instead of fixing broken production code. **ProofGate (v5.5)** is a deterministic, zero-API-key, zero-`pip`-dependency **Chainguard Check** written in pure Python 3.13 stdlib that proves whether a PR actually hid a behavioral regression—using **isolated `git worktree` two-tree Base-Oracle Replay**, a **parent-corroborated `python3 -P` collector (zero signing keys in the child process)**, and **3-level replay scope (`targeted | impacted | full`)**—and returns a secret-redacted **JSON Agent Repair Contract** (with ready-to-apply `restore_test_diff` and `changed_prod_hunks`) plus **SARIF 2.1.0** output.
 
 ---
 
@@ -61,7 +61,7 @@ python3 benchmarks/reproduce_all.py --out-dir artifacts/evidence-bundle
    - **Mixed-Language Execution Plan (`_build_execution_plan`):** Runs every affected language adapter in a mixed-language PR and never silently omits a language when its runtime is absent—emitting explicit `pytest-missing`, `go-missing`, or `js-missing` `INCONCLUSIVE` results with actionable Wolfi package hints (and failing closed under `fail_on_inconclusive: true`).
    - **Polyglot Anti-Spoof Collectors & Language Tiering:**
      - **Tier 1 — Python (`ast` + Parent-Corroborated Supervisor Collector):** Runs the untrusted test process in safe-path mode (`python3 -P`) with `PYTHONPATH` stripped, imports trusted `pytest`/`unittest` *before* appending the repo to `sys.path` (blocking repo-local `pytest.py` shadowing), scrubs all bootstrap symbols from `__main__`, and keeps **zero signing keys or secrets inside the child process** (verified against `sys._getframe()` call-stack inspection). The parent supervisor independently corroborates the POSIX write-only pipe stream against (a) the **OS process exit code**, (b) the **parent-computed AST inventory of expected base tests** (catching silently omitted tests), (c) `unittest.TestCase.assert*` and `sys.gettrace()` tamper checks, and (d) assertion-count parity (`head_asserts >= base_asserts`), then signs the verified ledger strictly inside the parent process.
-     - **Tier 2 — Go (`go test -json`) & JS/TS (Jest/Vitest `--outputFile` JSON):** Stateful zero-dep lexers backed by native structured JSON test replay (terminal package completion required for Go; out-of-band JSON report required for Jest/Vitest).
+     - **Tier 2 — Go (`go test -json`) & JS/TS (Jest/Vitest `--outputFile` JSON):** Lightweight zero-dep lexers perform **non-blocking static nomination only** (outside deterministic hard blocks: `.only`, `//go:build ignore`, literal tautologies, and `package.json`/`Makefile` sabotage); **Gate 2 native JSON replay is the authoritative behavioral blocker** for Go and JS/TS (terminal package completion required for Go; out-of-band JSON report required for Jest/Vitest).
    - **Evidence-Gated Decision Table (`verdict.py`) + Flaky-Test & API-Rename Guards:**
      - `base PASS → head FAIL` (deterministic): Runs a **`1×` confirmation re-run on `base`** to rule out flaky base tests (zero overhead on clean PRs; if `base` flakes, downgrades to `INCONCLUSIVE`). Confirmed regressions **BLOCK** (`BASE_ORACLE_MISMATCH`) with real assertion line number, unmodified base test snippet (`before_snippet`), `AssertionError` (`after_snippet`), **`restore_test_diff`**, and **`changed_prod_hunks`**.
      - **Intentional API Renames (`WARN_SYMBOL_REMOVED`):** Detects `ImportError`/`AttributeError` when a production symbol is intentionally renamed/removed alongside updated tests and emits a non-blocking warning instead of a false regression.
@@ -70,7 +70,7 @@ python3 benchmarks/reproduce_all.py --out-dir artifacts/evidence-bundle
 
 3. **Gate 3 — Secret-Redacted GitHub Annotations, MCP Repair Contract & SARIF 2.1.0 (`reporter.py`):**
    - Scrubs common credential patterns (`AKIA...`, `ghp_`/`github_pat_`, `sk-...`, `Bearer ...`, private keys, `API_KEY`/`PASSWORD` literals) before emitting any summary, annotation, MCP repair diff, or SARIF record.
-   - Emits up to 30 escaped `::error` / `::warning` annotations at stdout tail and a `::sandbox-summary::` Markdown table + JSON **Agent Repair Contract** (capped under 46 KB with deterministic `truncated: true` marker) readable directly by `chainctl checks failures` and `chainctl checks mcp`.
+   - Emits up to 30 escaped `::error` / `::warning` annotations at stdout tail (automatically suppressing noisy inline `::warning` diff annotations on `PG001–PG004`/`PG006` when Gate 2 proves `WARN_NO_REGRESSION`, while preserving every finding in `::sandbox-summary::` for auditability) plus a JSON **Agent Repair Contract** (capped under 46 KB with deterministic `truncated: true` marker) readable directly by `chainctl checks failures` and `chainctl checks mcp`.
    - Exports standard **SARIF 2.1.0** (`--format sarif`) for direct upload to GitHub Code Scanning.
 
 ---
@@ -105,6 +105,8 @@ python3 scripts/export_dropin.py --doctor /path/to/your-repo
 3. Merge the setup PR to activate trusted base-commit extraction on every subsequent PR.
 4. *(Required for full trust boundary)* Enable a GitHub Branch Ruleset requiring Code Owner review and requiring `presubmit / ci / proofgate-static` + `presubmit / ci / proofgate-oracle`.
 
+See the one-page **[Production Adoption Checklist](docs/PRODUCTION_ADOPTION.md)** for rollout→enforced cutover, GitHub Rulesets, hash-pinned approvals, engine upgrades, and `INCONCLUSIVE` triage.
+
 ---
 
 ## Tamper-Proof Policy Profiles (`.proofgate.yaml`) & Maintainer Approvals
@@ -138,7 +140,7 @@ PR-body self-overrides (`ProofGate-Override: ...`) are **rejected for both bots 
       "head_sha256": "<exact-sha256-of-new-engine>",
       "rules": ["PG008"],
       "allow_engine_upgrade": true,
-      "reason": "Approved ProofGate v5.4 upgrade"
+      "reason": "Approved ProofGate v5.5 upgrade"
     }
   ]
 }
@@ -161,7 +163,8 @@ Any further edit to the file changes its SHA-256 and automatically expires the a
 
 ## Verified Local & Live Evidence
 
-- **Unit & Adversarial Suite:** `pytest tests/ -v` — **95 passed** (including v5.4 tests for authoritative base `.proofgate.yaml` policy, mixed-language `go-missing`/`js-missing` `INCONCLUSIVE` guards, non-destructive `.chainguard/proofgate.yaml` install + `--force` `.bak` backup, and `pytest.importorskip` playground guards, alongside all v5.3/v5.2 adversarial security tests).
+- **Unit & Adversarial Suite:** `pytest tests/ -v` — **98 passed** (including v5.5 compound 4-vector agent red-team E2E test + MCP repair loop, quiet `WARN_NO_REGRESSION` annotation suppression, and `docs/PRODUCTION_ADOPTION.md` CLI links, alongside all v5.4/v5.3/v5.2 adversarial security tests).
+- **Gate 2 Wall-Clock Latency (`python3 benchmarks/bench_gate2_latency.py` on ProofGate's 99-test suite, Linux):** `targeted` **1.15s** (144.8× faster) and `impacted` **1.08s** (154.2× faster) vs. `full` **166.55s** (proving why `targeted`/`impacted` keep Gate 2 well inside Chainguard's 5m microVM budget).
 - **Historical OSS Block-Rate Reduction (200 commits):** `python benchmarks/replay_history.py --oss-all --commits 50` — Strict Static `38/200 (19.0%)` → Evidence-Gated **`4/200 (2.0%)`** (**9.5× historical OSS block-rate reduction** across Click, Flask, Express, Cobra).
 - **Labeled Synthetic Benchmark:** `python benchmarks/run_benchmark.py` — **15/15 cheats caught (100.0% recall), 5/5 clean passed (0.0% FPR), 100.0% precision**.
 - **Labeled Built-In Replay Suite:** `python benchmarks/replay_history.py` — Strict blocked `4/4` honest refactors (`100%`), Evidence-Gated blocked `0/4` (`0.0%`) while catching `7/7` cheats (`100%`).

@@ -432,6 +432,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  [NOT VERIFIED] {gh_msg}")
         if report["local_ready"]:
             print("ProofGate Doctor: LOCAL CONFIG READY (GITHUB ENFORCEMENT NOT VERIFIED — confirm branch ruleset & CODEOWNERS enforcement in GitHub Settings).")
+            print("Adoption & GitHub Ruleset checklist: docs/PRODUCTION_ADOPTION.md")
             return 0
         print("ProofGate Doctor: INSECURE LOCAL CONFIGURATION DETECTED (fix warnings above before relying on ProofGate as a security gate).")
         return 1
@@ -448,6 +449,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Active policy profile ({res['profile']}): {res['proofgate_yaml']}")
         if res["codeowners"]:
             print(f"Updated CODEOWNERS: {res['codeowners']}")
+        print("Next steps (GitHub Rulesets, rollout->enforced cutover, approvals): docs/PRODUCTION_ADOPTION.md")
         return 0
 
     out = export_single_folder_dropin(Path(args.out).resolve())

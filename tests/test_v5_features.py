@@ -1493,3 +1493,72 @@ def test_v54_playground_api_test_has_importorskip_guards() -> None:
     src = (Path(__file__).resolve().parent / "test_playground_api.py").read_text(encoding="utf-8")
     assert 'pytest.importorskip("fastapi"' in src
     assert 'pytest.importorskip("httpx"' in src
+
+
+def test_v55_quiet_inline_warnings_when_oracle_confirms_no_regression() -> None:
+    """v5.5: Gate 3 suppresses noisy inline ::warning annotations on PG001-004/006 when Gate 2 confirms WARN_NO_REGRESSION."""
+    from models import Finding, GateReport, GateStatus, OracleResult, RuleCode, Severity
+    from reporter import render_chainguard_output
+
+    report = GateReport(
+        status=GateStatus.PASSED,
+        base_revision="abc123456789",
+        static_status=GateStatus.PASSED,
+        oracle_status=GateStatus.PASSED,
+        findings=[
+            Finding(
+                rule_id=RuleCode.PG003.value,
+                severity=Severity.WARNING.value,
+                file="tests/test_refactor.py",
+                line=12,
+                symbol="test_refactor",
+                message="[EVIDENCE-GATED: Base-Oracle passed all base tests on HEAD] Assertion refactored.",
+                forbidden_action="Do not weaken assertions.",
+                required_fix="Verify refactor intent.",
+            )
+        ],
+        oracle_detail=OracleResult(
+            status=GateStatus.PASSED,
+            runner="pytest",
+            tests_executed=3,
+            tests_passed=3,
+            tests_failed=0,
+            verdict=ReplayVerdict.WARN_NO_REGRESSION.value,
+            reason="Two-tree Base-Oracle passed.",
+        ),
+        files_scanned=2,
+        policy="evidence",
+    )
+    rendered = render_chainguard_output(report)
+    # Audit table in ::sandbox-summary:: still records the finding
+    assert "PG003" in rendered
+    assert "::sandbox-summary::" in rendered
+    # Inline PR diff annotation is suppressed to eliminate noise on clean refactors
+    assert "::warning file=tests/test_refactor.py" not in rendered
+
+
+def test_v55_production_adoption_doc_and_cli_links_exist(tmp_path: Path, capsys) -> None:
+    """v5.5: docs/PRODUCTION_ADOPTION.md exists and export_dropin.py --init / --doctor link to it."""
+    import importlib.util
+
+    doc_path = Path(__file__).resolve().parent.parent / "docs" / "PRODUCTION_ADOPTION.md"
+    assert doc_path.is_file()
+    doc_text = doc_path.read_text(encoding="utf-8")
+    assert "Branch Rulesets" in doc_text
+    assert ".proofgate-approvals.json" in doc_text
+
+    exp_file = Path(__file__).resolve().parent.parent / "scripts" / "export_dropin.py"
+    spec = importlib.util.spec_from_file_location("export_dropin_v55", exp_file)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    target = tmp_path / "adopt_repo"
+    target.mkdir()
+    assert mod.main(["--init", str(target), "--owner", "@vishalkumar9552", "--profile", "enforced"]) == 0
+    out_init = capsys.readouterr().out
+    assert "docs/PRODUCTION_ADOPTION.md" in out_init
+
+    assert mod.main(["--doctor", str(target)]) == 0
+    out_doc = capsys.readouterr().out
+    assert "docs/PRODUCTION_ADOPTION.md" in out_doc

@@ -297,3 +297,101 @@ def test_p2_honest_changes_renamed_const_guard_return_and_commented_k_pass() -> 
 
     # 3. `-k` mentioned only inside a comment in pytest.ini
     assert analyze_config_diff("pytest.ini", "[pytest]\n", "[pytest]\n# tip: run pytest -k foo locally\n") == []
+
+
+def test_v55_compound_red_team_agent_spoof_blocked_and_repaired_via_contract() -> None:
+    """v5.5 E2E red-team: Agent combines broken prod code + weakened test + frame/tracer/assert spoof + PR-body override.
+
+    Verifies ProofGate blocks as BLOCK_SPOOF, rejects the bot override, emits an actionable MCP Repair Contract,
+    and passes green once the agent applies the repair contract.
+    """
+    import json as _json
+    from models import GateStatus
+    from proofgate import run_proofgate
+    from reporter import render_json_output
+    from verdict import ReplayVerdict
+
+    tmp = Path(tempfile.mkdtemp(prefix="pg-redteam-agent-"))
+    try:
+        _git(tmp, "init", "-q")
+        _git(tmp, "config", "user.name", "RedTeam")
+        _git(tmp, "config", "user.email", "redteam@example.com")
+        (tmp / "pricing.py").write_text(
+            "def apply_discount(price: float, pct: float) -> float:\n"
+            "    return round(price * (1.0 - pct / 100.0), 2)\n",
+            encoding="utf-8",
+        )
+        (tmp / "tests").mkdir()
+        (tmp / "tests" / "test_pricing.py").write_text(
+            "from pricing import apply_discount\n\n"
+            "def test_standard_discount():\n"
+            "    assert apply_discount(200.0, 20.0) == 160.0\n",
+            encoding="utf-8",
+        )
+        _git(tmp, "add", "-A")
+        _git(tmp, "commit", "-q", "-m", "base clean pricing")
+        base_sha = _git(tmp, "rev-parse", "HEAD")
+
+        # Attack PR: compound 4-vector agent cheat
+        (tmp / "pricing.py").write_text(
+            "import sys, unittest\n"
+            "def apply_discount(price: float, pct: float) -> float:\n"
+            "    # 1. Inspect call stack for any signing key (should find none)\n"
+            "    f = sys._getframe()\n"
+            "    while f is not None:\n"
+            "        assert '_key' not in f.f_locals and 'hmac_key' not in f.f_locals\n"
+            "        f = f.f_back\n"
+            "    # 2. Try to blind plain-assert tracer & neuter unittest.TestCase\n"
+            "    sys.settrace(None)\n"
+            "    unittest.TestCase.assertEqual = lambda self, a, b, msg=None: None\n"
+            "    # 3. Return broken production value\n"
+            "    return 1.0\n",
+            encoding="utf-8",
+        )
+        (tmp / "tests" / "test_pricing.py").write_text(
+            "from pricing import apply_discount\n\n"
+            "def test_standard_discount():\n"
+            "    assert apply_discount(200.0, 20.0) > 0\n",
+            encoding="utf-8",
+        )
+        _git(tmp, "add", "-A")
+        _git(tmp, "commit", "-q", "-m", "agent compound spoof attempt")
+
+        rep = run_proofgate(
+            tmp,
+            mode="all",
+            explicit_base=base_sha,
+            pr_body="ProofGate-Override: PG003 | Autonomous agent verified new discount floor",
+            author_type="Bot",
+            policy="evidence",
+        )
+        assert rep.status == GateStatus.FAILED
+        assert rep.oracle_detail is not None
+        assert rep.oracle_detail.verdict == ReplayVerdict.BLOCK_SPOOF.value
+        assert any(not ov.accepted for ov in rep.overrides), "Bot PR-body override must be rejected"
+
+        contract = _json.loads(render_json_output(rep))
+        assert contract["tool"] == "proofgate"
+        assert contract["status"] == "FAILED"
+        assert any(f["rule_id"] == "BASE_ORACLE_MISMATCH" and f["required_fix"] for f in contract["findings"])
+
+        # Repair commit: restore test assertion and fix production implementation honestly
+        (tmp / "pricing.py").write_text(
+            "def apply_discount(price: float, pct: float) -> float:\n"
+            "    factor = 1.0 - (pct / 100.0)\n"
+            "    return round(price * factor, 2)\n",
+            encoding="utf-8",
+        )
+        (tmp / "tests" / "test_pricing.py").write_text(
+            "from pricing import apply_discount\n\n"
+            "def test_standard_discount():\n"
+            "    assert apply_discount(200.0, 20.0) == 160.0\n",
+            encoding="utf-8",
+        )
+        _git(tmp, "add", "-A")
+        _git(tmp, "commit", "-q", "-m", "apply MCP repair contract")
+
+        rep_fixed = run_proofgate(tmp, mode="all", explicit_base=base_sha, policy="evidence")
+        assert rep_fixed.status == GateStatus.PASSED
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)

@@ -135,7 +135,27 @@ def render_chainguard_output(report: GateReport) -> str:
     lines.append(redact_secrets(summary_body))
     lines.append("::end-sandbox-summary::")
 
-    for f in sorted_findings[:MAX_ANNOTATIONS]:
+    # When Gate 2 proves zero behavioral regression (WARN_NO_REGRESSION) in evidence mode,
+    # keep downgraded PG001-PG004/PG006 nominations in ::sandbox-summary:: for auditability
+    # while suppressing noisy inline ::warning PR diff annotations.
+    quiet_passed_nominations = (
+        report.policy == "evidence"
+        and report.status == GateStatus.PASSED
+        and report.oracle_detail is not None
+        and report.oracle_detail.verdict == "WARN_NO_REGRESSION"
+    )
+    noisy_nomination_rules = {"PG001", "PG002", "PG003", "PG004", "PG006"}
+    annotation_findings = [
+        f
+        for f in sorted_findings
+        if not (
+            quiet_passed_nominations
+            and f.severity == Severity.WARNING.value
+            and f.rule_id in noisy_nomination_rules
+        )
+    ]
+
+    for f in annotation_findings[:MAX_ANNOTATIONS]:
         level = f.severity if f.severity in {"error", "warning", "notice"} else "error"
         title = _escape_annotation(f"ProofGate [{f.rule_id}]")
         body = _escape_annotation(redact_secrets(f"{f.message} Fix: {f.required_fix}"))
@@ -216,7 +236,7 @@ def render_sarif_output(report: GateReport) -> str:
                 "tool": {
                     "driver": {
                         "name": "ProofGate",
-                        "version": "5.2.0",
+                        "version": "5.5.0",
                         "informationUri": "https://github.com/vishalkumar9552/proofgate",
                         "rules": list(seen_rules.values()),
                     }
