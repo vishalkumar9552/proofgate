@@ -41,3 +41,9 @@ def test_go_skip_and_deleted_test() -> None:
     rules = {f.rule_id for f in findings}
     assert "PG001" in rules
     assert "PG002" in rules
+
+
+def test_jsts_clean_equality_no_findings() -> None:
+    base = "test('ok', () => { expect(2 + 2).toBe(4); });\n"
+    head = "test('ok', () => { expect(2 + 2).toBe(4); });\n"
+    assert analyze_jsts_test_diff("src/math.test.ts", base, head) == []
