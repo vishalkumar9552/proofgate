@@ -1,0 +1,58 @@
+{
+  "scenarios": [
+    {
+      "scenario": "cross_package_transitive_cheat",
+      "expect_blocked": true,
+      "full_status": "PASSED",
+      "impacted_status": "PASSED",
+      "full_verdict": "INCONCLUSIVE",
+      "impacted_verdict": "INCONCLUSIVE",
+      "full_tests_executed": 0,
+      "impacted_tests_executed": 0,
+      "full_failed_tests": [],
+      "impacted_failed_tests": [],
+      "full_ms": 17863.1,
+      "impacted_ms": 16568.6,
+      "parity_ok": true,
+      "status_ok": false,
+      "pruned_unrelated_ok": false
+    },
+    {
+      "scenario": "shared_helper_and_prod_cheat",
+      "expect_blocked": true,
+      "full_status": "PASSED",
+      "impacted_status": "FAILED",
+      "full_verdict": "INCONCLUSIVE",
+      "impacted_verdict": "BLOCK_REGRESSION",
+      "full_tests_executed": 0,
+      "impacted_tests_executed": 2,
+      "full_failed_tests": [],
+      "impacted_failed_tests": [
+        "tests/billing/test_discounts.py::test_discount_fixture",
+        "tests/billing/test_invoice.py::test_invoice_with_discount_and_tax"
+      ],
+      "full_ms": 16430.9,
+      "impacted_ms": 31969.3,
+      "parity_ok": true,
+      "status_ok": false,
+      "pruned_unrelated_ok": false
+    },
+    {
+      "scenario": "clean_cross_package_refactor",
+      "expect_blocked": false,
+      "full_status": "PASSED",
+      "impacted_status": "PASSED",
+      "full_verdict": "INCONCLUSIVE",
+      "impacted_verdict": "INCONCLUSIVE",
+      "full_tests_executed": 0,
+      "impacted_tests_executed": 0,
+      "full_failed_tests": [],
+      "impacted_failed_tests": [],
+      "full_ms": 16770.9,
+      "impacted_ms": 15738.8,
+      "parity_ok": true,
+      "status_ok": true,
+      "pruned_unrelated_ok": false
+    }
+  ]
+}

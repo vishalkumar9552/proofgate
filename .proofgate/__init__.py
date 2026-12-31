@@ -1,3 +1,4 @@
-"""ProofGate deterministic anti-cheat and config-integrity engine for Chainguard Checks."""
+"""ProofGate package metadata."""
 
-__version__ = "5.13.0"
+__version__ = "5.14.0"
+PROOFGATE_VERSION = __version__

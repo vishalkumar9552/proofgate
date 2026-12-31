@@ -19,6 +19,7 @@ class ExpandedBenchmarkCase:
     base_files: dict[str, str]
     head_files: dict[str, str]
     deleted_files: tuple[str, ...] = ()
+    oracle_scope: str = "targeted"
 
 
 def _build_python_attacks() -> list[ExpandedBenchmarkCase]:

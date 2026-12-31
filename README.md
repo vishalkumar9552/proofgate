@@ -4,7 +4,7 @@
 
 **Built for [Checkmate: The AI Security Hackathon](https://www.wemakedevs.org/hackathons/checkmate) (WeMakeDevs × Chainguard, Track 02 — *The Rook: Keep Your Agent in Check* + Firedrill Side Track).**
 
-Coding agents routinely "make CI green" by weakening assertions, deleting or skipping tests, monkeypatching test runners, or editing CI/agent configs instead of fixing broken production code. **ProofGate (v5.13.0)** is a deterministic, zero-API-key, zero-`pip`-dependency **Chainguard Check** written in pure Python 3.13 stdlib that proves whether a PR actually hid a behavioral regression—using **isolated `git worktree` two-tree Base-Oracle Replay**, a **`close_fds=True` `python3 -P` supervisor (zero inherited reporting FDs and zero signing keys in the child process)**, **full canonical base-test inventories**, and **3-level replay scope (`targeted | impacted | full`)**—and returns a secret-redacted **JSON Agent Repair Contract** (with ready-to-apply `restore_test_diff` and `changed_prod_hunks`) plus **SARIF 2.1.0** output.
+Coding agents routinely "make CI green" by weakening assertions, deleting or skipping tests, monkeypatching test runners, or editing CI/agent configs instead of fixing broken production code. **ProofGate (v5.14.0)** is a deterministic, zero-API-key, zero-`pip`-dependency **Chainguard Check** written in pure Python 3.13 stdlib that proves whether a PR actually hid a behavioral regression—using **isolated `git worktree` two-tree Base-Oracle Replay**, a **`close_fds=True` `python3 -P` supervisor (zero inherited reporting FDs and zero signing keys in the child process)**, **full canonical base-test inventories**, and **3-level replay scope (`targeted | impacted | full`)**—and returns a secret-redacted **JSON Agent Repair Contract** (with ready-to-apply `restore_test_diff` and `changed_prod_hunks`) plus **SARIF 2.1.0** output.
 
 ---
 
@@ -252,3 +252,11 @@ chainctl checks validate .
 ## License
 
 MIT License — see `LICENSE`.
+
+
+### v5.14.0 — Dependency Integrity Release (143 Tests)
+- **Complete Python Dependency Graph (`CACHE_SCHEMA_VERSION = 5`):** `.proofgate/impact_cache.py` and `.proofgate/oracle.py` now index all repository `.py` files with SHA-256 caching and reverse-BFS closure across absolute imports, aliased imports & attribute chains (`import a.b as c; c.sub`), relative imports (`from . import ...`, `from ..pkg import ...`), barrel `__init__.py` re-exports, multi-hop transitive production chains (`A -> B -> C -> test`), shared test helpers, and pytest `conftest.py` fixture subtrees.
+- **Full-vs-Impacted Differential Testing (`tests/test_v514_dependency_integrity.py`):** Runs identical adversarial Git fixtures across all 5 dependency topologies in both `oracle_scope=full` and `oracle_scope=impacted` modes, asserting zero omitted relevant tests and strict unrelated-package pruning.
+- **Independent Hidden Polyglot Holdout (`benchmarks/cases/hidden_holdout.py`, 60 repos):** Out-of-distribution evaluation (30 attacks + 30 clean across Python, JS/TS, Go; rules un-tuned on holdout) achieved **29/30 recall (96.7%)**, **30/30 clean passed (0.0% FPR)**, **100.0% precision**, **98.3% F1** at **99.1 ms/case** (`artifacts/evidence-bundle/hidden-holdout-60.md`).
+- **Monorepo Cold-Cache Percentiles (`benchmarks/bench_monorepo_stress.py`):** Publishes repeated-trial cold/warm median, p95, max latency, cache hit rate (`100.0%` warm / `99.94%` 1-file edit at 600 test files / 1,805 indexed `.py` files), and selected-test ratio (`0.17%` leaf, `0.83%` barrel fan-out; 500-file E2E Gate 1+2 in **2.34s** on Linux).
+- **External Multi-Package Monorepo Demo (`benchmarks/demo_external_monorepo.py`):** 5-package monorepo (`shared_types` -> `pricing_core` barrel -> `billing_api` relative+aliased -> shared `tests/helpers/factories.py` + `tests/billing/conftest.py`, plus unrelated `notifications` & `analytics`) verified 3/3 scenarios with 100% `full`-vs-`impacted` parity (`artifacts/evidence-bundle/external-monorepo-demo.md`).

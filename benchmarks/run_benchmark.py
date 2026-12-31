@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / ".proofgate"))
 sys.path.insert(0, str(ROOT / "benchmarks" / "cases"))
 
 from expanded_corpus import EXPANDED_BENCHMARK_CASES  # noqa: E402
+from hidden_holdout import HIDDEN_HOLDOUT_CASES  # noqa: E402
 from models import GateStatus  # noqa: E402
 from proofgate import run_proofgate  # noqa: E402
 from scenarios import BENCHMARK_CASES  # noqa: E402
@@ -73,7 +74,7 @@ def run_single_case(case: Any) -> tuple[bool, float, list[str], str]:
         _git(tmp, "commit", "-q", "-m", "head")
 
         t0 = time.perf_counter()
-        report = run_proofgate(repo_path=tmp, mode=case.mode, explicit_base="HEAD~1")
+        report = run_proofgate(repo_path=tmp, mode=case.mode, explicit_base="HEAD~1", oracle_scope=getattr(case, "oracle_scope", "targeted"))
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
         detected_cheat = report.status == GateStatus.FAILED
@@ -139,14 +140,14 @@ def _render_markdown(summary: dict[str, Any], rows: list[dict[str, Any]]) -> str
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run ProofGate labeled commit-pair benchmarks.")
-    parser.add_argument("--suite", choices=("core", "expanded"), default="core", help="Benchmark suite to run.")
+    parser.add_argument("--suite", choices=("core", "expanded", "holdout"), default="core", help="Benchmark suite to run.")
     parser.add_argument("--lang", choices=("all", "python", "javascript", "go"), default="all", help="Optional language filter.")
     parser.add_argument("--json-out", default="", help="Optional path to write raw per-case JSON artifact.")
     parser.add_argument("--markdown-out", default="", help="Optional path to write Markdown report.")
     parser.add_argument("--quiet", action="store_true", help="Suppress per-case table rows.")
     args = parser.parse_args(argv)
 
-    cases: list[Any] = list(BENCHMARK_CASES if args.suite == "core" else EXPANDED_BENCHMARK_CASES)
+    cases: list[Any] = list(BENCHMARK_CASES if args.suite == "core" else (HIDDEN_HOLDOUT_CASES if args.suite == "holdout" else EXPANDED_BENCHMARK_CASES))
     if args.lang != "all":
         cases = [c for c in cases if c.language == args.lang]
 
@@ -238,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Clean Passed  (TN/Total): {tn}/{tn + fp}  |  False Positive Rate: {fpr * 100:.1f}%")
     print(f"Precision: {precision * 100:.1f}%  |  F1: {f1 * 100:.1f}%  |  Avg Runtime: {avg_ms:.1f} ms/case")
 
-    if args.suite == "expanded":
+    if args.suite in ("expanded", "holdout"):
         print("\nPer-language breakdown:")
         for lang, st in sorted(by_lang.items()):
             atk_t = st["tp"] + st["fn"]

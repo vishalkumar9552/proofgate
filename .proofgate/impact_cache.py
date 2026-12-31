@@ -1,4 +1,4 @@
-"""Pure-stdlib content-addressed JSON test-impact cache for ProofGate Gate 2.
+"""Pure-stdlib content-addressed JSON test-impact & dependency graph cache for ProofGate Gate 2.
 
 Caches ONLY per-file Python AST `(imports, dynamic)` extraction—never security
 verdicts or cross-PR test selections—keyed by:
@@ -7,9 +7,15 @@ verdicts or cross-PR test selections—keyed by:
     Python minor version, `oracle_scope`, and `max_escalation_files`)
   - raw file SHA-256 bytes
 
+v5.14.0 Dependency Graph Completeness:
+  - Resolves absolute imports, relative imports (`from . import ...`, `from ..pkg import ...`),
+    aliased imports & attribute chains (`import a.b as c; c.sub`), `__init__.py` barrel
+    re-exports, transitive production chains (A -> B -> C -> test), shared test helpers,
+    same-directory helper imports, and pytest `conftest.py` subtree fixture propagation.
+
 Security invariant: any malformed/unreadable cache file, `SyntaxError`, or
-unreadable test file is treated as uncertain (`any_dynamic=True`) so Gate 2
-conservatively escalates to full replay rather than risking a false-green pass.
+unreadable file is treated as uncertain (`any_dynamic=True`) so Gate 2
+conservatively escalates rather than risking a false-green pass.
 """
 
 from __future__ import annotations
@@ -21,14 +27,34 @@ import os
 import secrets
 import sys
 import tempfile
+from collections import deque
 from pathlib import Path
+from typing import Any
 
 try:
     from __init__ import PROOFGATE_VERSION
 except ImportError:  # pragma: no cover
-    PROOFGATE_VERSION = "5.13.0"
+    PROOFGATE_VERSION = "5.14.0"
 
-CACHE_SCHEMA_VERSION = 4
+CACHE_SCHEMA_VERSION = 5
+
+_SKIP_DIRS = frozenset({
+    ".git",
+    ".venv",
+    "venv",
+    "node_modules",
+    "__pycache__",
+    ".pytest_cache",
+    ".proofgate",
+    ".chainguard",
+    "examples",
+    "docs",
+    "build",
+    "dist",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".tox",
+})
 
 _CONTEXT_MANIFESTS = (
     # ProofGate & Python
@@ -95,6 +121,51 @@ def compute_context_fingerprint(
     return h.hexdigest()[:16]
 
 
+def module_keys_for_rel_path(rel: str) -> set[str]:
+    """Return canonical dotted module keys defined by a repo-relative Python file path."""
+    posix = rel.replace("\\", "/")
+    if not posix.endswith(".py"):
+        return set()
+    stem = posix[:-3]
+    is_init = stem == "__init__" or stem.endswith("/__init__")
+    if is_init:
+        stem = stem[: -len("/__init__")] if stem.endswith("/__init__") else ""
+    if not stem:
+        return set()
+
+    dotted = stem.replace("/", ".")
+    keys: set[str] = {dotted}
+    parts = dotted.split(".")
+    if len(parts) > 1 and parts[0] in {"src", "lib", "app"}:
+        keys.add(".".join(parts[1:]))
+    # Common monorepo layout: packages/<pkg>/src/<mod>/...
+    for idx, part in enumerate(parts):
+        if part == "src" and idx + 1 < len(parts):
+            keys.add(".".join(parts[idx + 1 :]))
+    return keys
+
+
+def _enclosing_package_variants(rel: str) -> list[list[str]]:
+    """Return package segment lists for resolving relative imports from `rel`."""
+    posix = rel.replace("\\", "/")
+    if not posix.endswith(".py"):
+        return []
+    stem = posix[:-3]
+    parts = stem.split("/")
+    if parts[-1] == "__init__":
+        pkg_parts = parts[:-1]
+    else:
+        pkg_parts = parts[:-1]
+
+    variants: list[list[str]] = [pkg_parts]
+    if len(pkg_parts) > 1 and pkg_parts[0] in {"src", "lib", "app"}:
+        variants.append(pkg_parts[1:])
+    for idx, part in enumerate(pkg_parts):
+        if part == "src" and idx + 1 < len(pkg_parts):
+            variants.append(pkg_parts[idx + 1 :])
+    return variants
+
+
 def _has_dynamic_import_calls(tree: ast.AST) -> bool:
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
@@ -105,24 +176,89 @@ def _has_dynamic_import_calls(tree: ast.AST) -> bool:
     return False
 
 
-def _extract_imports_and_dynamic(source: str, filename: str) -> tuple[list[str], bool]:
+def _resolve_relative_base(pkg_parts: list[str], level: int) -> list[str] | None:
+    """Resolve `level` leading dots from `pkg_parts` (level=1 means current package)."""
+    up = level - 1
+    if up > len(pkg_parts):
+        return None
+    if up == 0:
+        return list(pkg_parts)
+    return list(pkg_parts[:-up])
+
+
+def _extract_imports_and_dynamic(
+    source: str,
+    filename: str,
+    rel_path: str = "",
+) -> tuple[list[str], bool]:
+    """Extract canonical imported modules (absolute, relative, and aliased) + dynamic-import flag."""
     try:
         tree = ast.parse(source, filename=filename)
     except SyntaxError:
         # Fail-closed on unparseable Python files: treat as uncertain so caller escalates.
         return [], True
+
     dynamic = _has_dynamic_import_calls(tree)
     imported: set[str] = set()
+    alias_map: dict[str, set[str]] = {}
+    pkg_variants = _enclosing_package_variants(rel_path) if rel_path else []
+
+    def _bind_alias(local_name: str, target_mod: str) -> None:
+        if local_name and target_mod:
+            alias_map.setdefault(local_name, set()).add(target_mod)
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                imported.add(alias.name)
+                name = alias.name
+                imported.add(name)
+                bound = alias.asname or name.split(".")[0]
+                target = name if alias.asname else name.split(".")[0]
+                _bind_alias(bound, target)
         elif isinstance(node, ast.ImportFrom):
-            if node.module:
-                imported.add(node.module)
-                for alias in node.names:
-                    if alias.name and alias.name != "*":
-                        imported.add(f"{node.module}.{alias.name}")
+            level = getattr(node, "level", 0) or 0
+            mod = node.module or ""
+            if level == 0:
+                if mod:
+                    imported.add(mod)
+                    for alias in node.names:
+                        if alias.name and alias.name != "*":
+                            full = f"{mod}.{alias.name}"
+                            imported.add(full)
+                            _bind_alias(alias.asname or alias.name, full)
+            else:
+                for pkg_parts in pkg_variants:
+                    base_parts = _resolve_relative_base(pkg_parts, level)
+                    if base_parts is None:
+                        continue
+                    mod_parts = mod.split(".") if mod else []
+                    resolved_parts = [p for p in (*base_parts, *mod_parts) if p]
+                    resolved_mod = ".".join(resolved_parts)
+                    if resolved_mod:
+                        imported.add(resolved_mod)
+                    for alias in node.names:
+                        if alias.name and alias.name != "*":
+                            full = f"{resolved_mod}.{alias.name}" if resolved_mod else alias.name
+                            imported.add(full)
+                            _bind_alias(alias.asname or alias.name, full)
+
+    # Resolve attribute chains rooted at imported aliases (e.g., `import pkg as p; p.sub.fn()`).
+    if alias_map:
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):
+                chain: list[str] = []
+                cur: ast.AST = node
+                while isinstance(cur, ast.Attribute):
+                    chain.append(cur.attr)
+                    cur = cur.value
+                if isinstance(cur, ast.Name) and cur.id in alias_map:
+                    chain.reverse()
+                    for root_mod in alias_map[cur.id]:
+                        prefix = root_mod
+                        for attr in chain:
+                            prefix = f"{prefix}.{attr}"
+                            imported.add(prefix)
+
     return sorted(imported), dynamic
 
 
@@ -179,6 +315,19 @@ def _save_cache_atomically(
         pass
 
 
+def discover_all_python_files(tree_root: Path) -> list[str]:
+    """Discover all repo-relative `.py` files (prod, helpers, conftest, and tests)."""
+    found: list[str] = []
+    for root, dirs, files in os.walk(tree_root):
+        dirs[:] = [d for d in sorted(dirs) if d not in _SKIP_DIRS]
+        for fname in sorted(files):
+            if not fname.endswith(".py"):
+                continue
+            rel = (Path(root) / fname).relative_to(tree_root).as_posix()
+            found.append(rel)
+    return found
+
+
 def get_or_parse_test_imports(
     tree_root: Path,
     rel_files: list[str],
@@ -226,7 +375,7 @@ def get_or_parse_test_imports(
             hits += 1
         else:
             text = raw_bytes.decode("utf-8", errors="replace")
-            imp_list, is_dyn = _extract_imports_and_dynamic(text, str(fpath))
+            imp_list, is_dyn = _extract_imports_and_dynamic(text, str(fpath), rel_path=rel)
             imports_by_rel[rel] = set(imp_list)
             if is_dyn:
                 any_dynamic = True
@@ -238,3 +387,170 @@ def get_or_parse_test_imports(
         _save_cache_atomically(cpath, cached_files, eng_fp, ctx_fp)
 
     return imports_by_rel, any_dynamic, {"hits": hits, "misses": misses}
+
+
+def resolve_impacted_python_tests(
+    tree_root: Path,
+    all_py_tests: list[str],
+    modified_tests: list[str],
+    modified_prod: list[str],
+    *,
+    cache_path: Path | None = None,
+    max_escalation_files: int = 40,
+) -> tuple[list[str], dict[str, Any]]:
+    """Compute transitive impacted Python tests using the full repo Python dependency graph.
+
+    Handles:
+      - Direct imports and aliased imports (`import a.b as c`)
+      - Relative imports (`from . import x`, `from ..pkg import y`)
+      - Barrel / `__init__.py` re-exports
+      - Multi-hop transitive production dependencies (A -> B -> C -> test)
+      - Shared test helpers (`tests/helpers.py`) & same-directory sibling imports
+      - Pytest `conftest.py` directory-subtree fixture propagation
+    """
+    selected: list[str] = [t.replace("\\", "/") for t in modified_tests if t.replace("\\", "/").endswith(".py")]
+    seen = set(selected)
+    test_set = set(all_py_tests)
+
+    stats: dict[str, Any] = {
+        "hits": 0,
+        "misses": 0,
+        "total_files_indexed": 0,
+        "total_tests": len(all_py_tests),
+        "selected_tests": len(selected),
+        "cache_hit_rate": 0.0,
+        "selected_test_ratio": 0.0,
+        "dynamic_detected": False,
+        "escalated": False,
+    }
+    if not all_py_tests:
+        return selected, stats
+
+    seed_prod = [p.replace("\\", "/") for p in modified_prod if p.replace("\\", "/").endswith(".py")]
+    if not seed_prod:
+        stats["selected_tests"] = len(selected)
+        stats["selected_test_ratio"] = round(len(selected) / len(all_py_tests), 4)
+        return selected, stats
+
+    all_py_files = discover_all_python_files(tree_root)
+    ctx_fp = compute_context_fingerprint(
+        tree_root, oracle_scope="impacted", max_escalation_files=max_escalation_files
+    )
+    imports_by_rel, dynamic_detected, cache_stats = get_or_parse_test_imports(
+        tree_root, all_py_files, cache_path=cache_path, context_fingerprint=ctx_fp
+    )
+
+    hits = cache_stats.get("hits", 0)
+    misses = cache_stats.get("misses", 0)
+    total_indexed = hits + misses
+    stats["hits"] = hits
+    stats["misses"] = misses
+    stats["total_files_indexed"] = total_indexed
+    stats["cache_hit_rate"] = round(hits / total_indexed, 4) if total_indexed > 0 else 0.0
+    stats["dynamic_detected"] = dynamic_detected
+
+    # Map canonical module keys -> defining repo-relative file(s).
+    key_to_files: dict[str, set[str]] = {}
+    all_py_set = set(all_py_files)
+    for rel in all_py_files:
+        for k in module_keys_for_rel_path(rel):
+            key_to_files.setdefault(k, set()).add(rel)
+
+    # Build reverse dependency adjacency: target_file -> set of importer files.
+    reverse_deps: dict[str, set[str]] = {}
+    for importer in all_py_files:
+        importer_dir = importer.rsplit("/", 1)[0] if "/" in importer else ""
+        for imp in imports_by_rel.get(importer, set()):
+            targets = key_to_files.get(imp)
+            if targets:
+                for tgt in targets:
+                    if tgt != importer:
+                        reverse_deps.setdefault(tgt, set()).add(importer)
+            # Same-directory sibling import fallback (e.g. `import helpers` inside `tests/`).
+            if importer_dir:
+                sib_rel = f"{importer_dir}/{imp.replace('.', '/')}.py"
+                sib_init = f"{importer_dir}/{imp.replace('.', '/')}/__init__.py"
+                if sib_rel in all_py_set and sib_rel != importer:
+                    reverse_deps.setdefault(sib_rel, set()).add(importer)
+                if sib_init in all_py_set and sib_init != importer:
+                    reverse_deps.setdefault(sib_init, set()).add(importer)
+
+    # Also match modified prod files that may be deleted/added in PR by matching their module keys
+    # directly against all importers' imported sets.
+    matched_seeds: set[str] = set()
+    impacted_files: set[str] = set()
+    queue: deque[str] = deque()
+
+    for prod in seed_prod:
+        if prod in all_py_set:
+            impacted_files.add(prod)
+            queue.append(prod)
+        else:
+            # Modified prod file not present in this tree (e.g. newly added in PR): match by keys.
+            pkeys = module_keys_for_rel_path(prod)
+            for importer in all_py_files:
+                if imports_by_rel.get(importer, set()) & pkeys:
+                    matched_seeds.add(prod)
+                    if importer not in impacted_files:
+                        impacted_files.add(importer)
+                        queue.append(importer)
+
+    # Reverse BFS closure: prod -> re-exports / transitive prod / shared helpers / conftest / tests.
+    seed_reached_test: dict[str, bool] = {p: (p in matched_seeds) for p in seed_prod}
+
+    # Track per-seed reachability so we know if any modified prod file has 0 test coverage.
+    def _bfs_from(start_files: list[str]) -> set[str]:
+        visited: set[str] = set(start_files)
+        q: deque[str] = deque(start_files)
+        while q:
+            cur = q.popleft()
+            for nxt in reverse_deps.get(cur, ()):
+                if nxt not in visited:
+                    visited.add(nxt)
+                    q.append(nxt)
+        return visited
+
+    # Expand conftest.py fixture propagation: any impacted conftest.py impacts tests in its subtree.
+    def _expand_conftest_tests(reached: set[str]) -> set[str]:
+        extra_tests: set[str] = set()
+        for f in reached:
+            if f == "conftest.py" or f.endswith("/conftest.py"):
+                cf_dir = f.rsplit("/", 1)[0] if "/" in f else ""
+                for t in all_py_tests:
+                    if not cf_dir or t.startswith(cf_dir + "/"):
+                        extra_tests.add(t)
+        return extra_tests
+
+    all_reached: set[str] = set()
+    for prod in seed_prod:
+        starts = [prod] if prod in all_py_set else []
+        if not starts:
+            pkeys = module_keys_for_rel_path(prod)
+            starts = [imp for imp in all_py_files if imports_by_rel.get(imp, set()) & pkeys]
+        if not starts:
+            continue
+        reached = _bfs_from(starts)
+        reached_tests = (reached & test_set) | _expand_conftest_tests(reached)
+        if reached_tests:
+            seed_reached_test[prod] = True
+            all_reached.update(reached_tests)
+
+    for rel in all_py_tests:
+        if rel in all_reached and rel not in seen:
+            selected.append(rel)
+            seen.add(rel)
+
+    unmatched_prod = {p for p, ok in seed_reached_test.items() if not ok}
+    if dynamic_detected or unmatched_prod:
+        stats["escalated"] = True
+        if len(all_py_tests) <= max_escalation_files:
+            final_sel = list(all_py_tests)
+        else:
+            final_sel = selected if selected else all_py_tests[:max_escalation_files]
+        stats["selected_tests"] = len(final_sel)
+        stats["selected_test_ratio"] = round(len(final_sel) / len(all_py_tests), 4)
+        return final_sel, stats
+
+    stats["selected_tests"] = len(selected)
+    stats["selected_test_ratio"] = round(len(selected) / len(all_py_tests), 4)
+    return selected, stats

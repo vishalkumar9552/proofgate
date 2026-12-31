@@ -34,7 +34,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from impact_cache import compute_context_fingerprint, get_or_parse_test_imports
+from impact_cache import compute_context_fingerprint, get_or_parse_test_imports, resolve_impacted_python_tests
 from git_diff import ChangedFile
 from models import Finding, GateStatus, OracleResult, RuleCode, Severity
 from parsers import detect_language, is_production_code_file, is_test_file
@@ -512,74 +512,31 @@ def _discover_impacted_python_tests(
     *,
     cache_path: Path | None = None,
     max_escalation_files: int = MAX_IMPACTED_FULL_ESCALATION_FILES,
+    stats_out: dict[str, Any] | None = None,
 ) -> list[str]:
-    """Return modified Python tests plus any untouched base tests importing modified prod modules.
+    """Return modified Python tests plus all base tests transitively impacted by modified prod modules.
 
-    Uses a content-addressed JSON import cache (impact_cache.py) keyed by file SHA-256.
-    Conservative fallback: if any base test/conftest uses dynamic imports or a modified prod module
-    matches zero direct test imports, escalates to all tests up to `max_escalation_files` (capping
-    large suites to avoid blind 90s timeout blowups while keeping actual timeouts fail-closed).
+    Uses the content-addressed full Python dependency graph (`impact_cache.py`, schema v5) to resolve:
+      - Direct imports and aliased imports (`import a.b as c`)
+      - Relative imports (`from . import x`, `from ..pkg import y`)
+      - Barrel / `__init__.py` re-exports
+      - Multi-hop transitive production chains (`A -> B -> C -> test`)
+      - Shared test helpers (`tests/helpers.py`) and pytest `conftest.py` fixture subtrees
+    Conservative fallback: if any indexed file uses dynamic imports or a modified prod module
+    reaches zero base tests, escalates up to `max_escalation_files`.
     """
-    selected: list[str] = [t for t in modified_tests if detect_language(t) == "python"]
-    seen = set(selected)
     all_py_tests = _discover_all_python_tests(tree_root)
-    if not all_py_tests:
-        return selected
-
-    prod_mod_groups: dict[str, set[str]] = {}
-    for prod_rel in modified_prod:
-        if not prod_rel.endswith(".py"):
-            continue
-        posix = prod_rel.replace("\\", "/")
-        keys: set[str] = set()
-        dotted = posix[:-3].replace("/", ".")
-        if dotted.endswith(".__init__"):
-            dotted = dotted[: -len(".__init__")]
-        if dotted:
-            keys.add(dotted)
-            parts = dotted.split(".")
-            if len(parts) > 1 and parts[0] in {"src", "lib", "app"}:
-                keys.add(".".join(parts[1:]))
-        if keys:
-            prod_mod_groups[posix] = keys
-
-    if not prod_mod_groups:
-        return selected
-
-    matched_prod_files: set[str] = set()
-    ctx_fp = compute_context_fingerprint(
-        tree_root, oracle_scope="impacted", max_escalation_files=max_escalation_files
+    py_mod_tests = [t for t in modified_tests if detect_language(t) == "python"]
+    selected, stats = resolve_impacted_python_tests(
+        tree_root=tree_root,
+        all_py_tests=all_py_tests,
+        modified_tests=py_mod_tests,
+        modified_prod=modified_prod,
+        cache_path=cache_path,
+        max_escalation_files=max_escalation_files,
     )
-    imports_by_rel, dynamic_detected, _stats = get_or_parse_test_imports(
-        tree_root, all_py_tests, cache_path=cache_path, context_fingerprint=ctx_fp
-    )
-
-    for rel in all_py_tests:
-        imported = imports_by_rel.get(rel, set())
-        for prod_posix, keys in prod_mod_groups.items():
-            if imported & keys:
-                matched_prod_files.add(prod_posix)
-                if rel not in seen:
-                    selected.append(rel)
-                    seen.add(rel)
-
-    if not dynamic_detected:
-        conftest_rels = [
-            cf.relative_to(tree_root).as_posix()
-            for cf in tree_root.rglob("conftest.py")
-            if not any(part in {".git", ".venv", "venv", "node_modules", "examples"} for part in cf.relative_to(tree_root).parts)
-        ]
-        if conftest_rels:
-            _, cf_dyn, _ = get_or_parse_test_imports(tree_root, conftest_rels, cache_path=cache_path, context_fingerprint=ctx_fp)
-            if cf_dyn:
-                dynamic_detected = True
-
-    unmatched_prod = set(prod_mod_groups.keys()) - matched_prod_files
-    if dynamic_detected or unmatched_prod:
-        if len(all_py_tests) <= max_escalation_files:
-            return all_py_tests
-        return selected if selected else all_py_tests[:max_escalation_files]
-
+    if stats_out is not None:
+        stats_out.update(stats)
     return selected
 
 def _discover_all_python_tests(tree_root: Path) -> list[str]:

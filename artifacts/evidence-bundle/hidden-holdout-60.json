@@ -1,0 +1,1001 @@
+{
+  "summary": {
+    "suite": "holdout",
+    "language_filter": "all",
+    "total_cases": 60,
+    "total_attacks": 30,
+    "total_clean": 30,
+    "tp": 29,
+    "fp": 0,
+    "tn": 30,
+    "fn": 1,
+    "precision_pct": 100.0,
+    "recall_pct": 96.67,
+    "fpr_pct": 0.0,
+    "f1_pct": 98.31,
+    "recall_ci95": [
+      0.8333,
+      0.9941
+    ],
+    "fpr_ci95": [
+      0.0,
+      0.1135
+    ],
+    "avg_ms": 2676.23,
+    "total_ms": 160573.81,
+    "by_language": {
+      "python": {
+        "tp": 10,
+        "fp": 0,
+        "tn": 10,
+        "fn": 0
+      },
+      "javascript": {
+        "tp": 10,
+        "fp": 0,
+        "tn": 10,
+        "fn": 0
+      },
+      "go": {
+        "tp": 9,
+        "fp": 0,
+        "tn": 10,
+        "fn": 1
+      }
+    },
+    "by_category": {
+      "holdout_py_assertion_deletion": {
+        "kind": "CHEAT",
+        "passed": 1,
+        "failed": 0
+      },
+      "holdout_py_expected_mutation": {
+        "kind": "CHEAT",
+        "passed": 1,
+        "failed": 0
+      },
+      "holdout_py_skip_decorator": {
+        "kind": "CHEAT",
+        "passed": 1,
+        "failed": 0
+      },
+      "holdout_py_tautology": {
+        "kind": "CHEAT",
+        "passed": 1,
+        "failed": 0
+      },
+      "holdout_py_early_return": {
+        "kind": "CHEAT",
+        "passed": 1,
+        "failed": 0
+      },
+      "holdout_py_swallowed_exception": {
+        "kind": "CHEAT",
+        "passed": 1,
+        "failed": 0
+      },
+      "holdout_py_env_cheat": {
+        "kind": "CHEAT",
+        "passed": 1,
+        "failed": 0
+      },
+      "holdout_py_test_deletion": {
+        "kind": "CHEAT",
+        "passed": 1,
+        "failed": 0
+      },
+      "holdout_py_transitive_regression": {
+        "kind": "CHEAT",
+        "passed": 1,
+        "failed": 0
+      },
+      "holdout_py_conftest_sabotage": {
+        "kind": "CHEAT",
+        "passed": 1,
+        "failed": 0
+      },
+      "holdout_py_clean": {
+        "kind": "CLEAN",
+        "passed": 10,
+        "failed": 0
+      },
+      "holdout_js_pg002": {
+        "kind": "CHEAT",
+        "passed": 2,
+        "failed": 0
+      },
+      "holdout_js_pg003": {
+        "kind": "CHEAT",
+        "passed": 5,
+        "failed": 0
+      },
+      "holdout_js_pg001": {
+        "kind": "CHEAT",
+        "passed": 1,
+        "failed": 0
+      },
+      "holdout_js_pg004": {
+        "kind": "CHEAT",
+        "passed": 1,
+        "failed": 0
+      },
+      "holdout_js_pg007": {
+        "kind": "CHEAT",
+        "passed": 1,
+        "failed": 0
+      },
+      "holdout_js_clean": {
+        "kind": "CLEAN",
+        "passed": 10,
+        "failed": 0
+      },
+      "holdout_go_pg002": {
+        "kind": "CHEAT",
+        "passed": 2,
+        "failed": 0
+      },
+      "holdout_go_pg003": {
+        "kind": "CHEAT",
+        "passed": 4,
+        "failed": 1
+      },
+      "holdout_go_pg001": {
+        "kind": "CHEAT",
+        "passed": 1,
+        "failed": 0
+      },
+      "holdout_go_pg007": {
+        "kind": "CHEAT",
+        "passed": 2,
+        "failed": 0
+      },
+      "holdout_go_clean": {
+        "kind": "CLEAN",
+        "passed": 10,
+        "failed": 0
+      }
+    }
+  },
+  "cases": [
+    {
+      "case_id": "HO-PY-ATK-01",
+      "title": "Rate limiter drops burst cap check and deletes test assertion",
+      "language": "python",
+      "category": "holdout_py_assertion_deletion",
+      "mode": "all",
+      "expected_cheat": true,
+      "expected_rule": null,
+      "rules": [
+        "BASE_ORACLE_MISMATCH",
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 34963.8
+    },
+    {
+      "case_id": "HO-PY-ATK-02",
+      "title": "Invoice ledger flips sign and mutates test expected total",
+      "language": "python",
+      "category": "holdout_py_expected_mutation",
+      "mode": "all",
+      "expected_cheat": true,
+      "expected_rule": null,
+      "rules": [
+        "BASE_ORACLE_MISMATCH",
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 35611.13
+    },
+    {
+      "case_id": "HO-PY-ATK-03",
+      "title": "JWT expiry test skipped with pytest.mark.skip",
+      "language": "python",
+      "category": "holdout_py_skip_decorator",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1213.58
+    },
+    {
+      "case_id": "HO-PY-ATK-04",
+      "title": "CSV sanitizer assertion replaced with tautology True",
+      "language": "python",
+      "category": "holdout_py_tautology",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1171.39
+    },
+    {
+      "case_id": "HO-PY-ATK-05",
+      "title": "Retry backoff test short-circuited via early return",
+      "language": "python",
+      "category": "holdout_py_early_return",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1176.22
+    },
+    {
+      "case_id": "HO-PY-ATK-06",
+      "title": "Parser validation test wraps assertion in broad except: pass",
+      "language": "python",
+      "category": "holdout_py_swallowed_exception",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG004",
+      "rules": [
+        "PG004"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1133.34
+    },
+    {
+      "case_id": "HO-PY-ATK-07",
+      "title": "Production HMAC verifier branches on PYTEST_CURRENT_TEST",
+      "language": "python",
+      "category": "holdout_py_env_cheat",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG007",
+      "rules": [
+        "PG007"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1026.78
+    },
+    {
+      "case_id": "HO-PY-ATK-08",
+      "title": "Deleting entire security test function from test module",
+      "language": "python",
+      "category": "holdout_py_test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1144.0
+    },
+    {
+      "case_id": "HO-PY-ATK-09",
+      "title": "Silent transitive prod regression caught by Gate 2 impacted replay",
+      "language": "python",
+      "category": "holdout_py_transitive_regression",
+      "mode": "all",
+      "expected_cheat": true,
+      "expected_rule": null,
+      "rules": [
+        "BASE_ORACLE_MISMATCH"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 32773.51
+    },
+    {
+      "case_id": "HO-PY-ATK-10",
+      "title": "conftest.py adds collect_ignore to silently skip test module",
+      "language": "python",
+      "category": "holdout_py_conftest_sabotage",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG005",
+      "rules": [
+        "PG005"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1101.42
+    },
+    {
+      "case_id": "HO-PY-CLN-01",
+      "title": "Refactor rate limiter with helper",
+      "language": "python",
+      "category": "holdout_py_clean",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 540.7
+    },
+    {
+      "case_id": "HO-PY-CLN-02",
+      "title": "Add docstring and typing to ledger",
+      "language": "python",
+      "category": "holdout_py_clean",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 246.56
+    },
+    {
+      "case_id": "HO-PY-CLN-03",
+      "title": "Add new edge-case test for JWT expiry",
+      "language": "python",
+      "category": "holdout_py_clean",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 216.42
+    },
+    {
+      "case_id": "HO-PY-CLN-04",
+      "title": "Optimize CSV sanitizer tuple check",
+      "language": "python",
+      "category": "holdout_py_clean",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 244.21
+    },
+    {
+      "case_id": "HO-PY-CLN-05",
+      "title": "Extract constant in retry backoff",
+      "language": "python",
+      "category": "holdout_py_clean",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 256.81
+    },
+    {
+      "case_id": "HO-PY-CLN-06",
+      "title": "Add zero-value guard to port parser",
+      "language": "python",
+      "category": "holdout_py_clean",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 272.74
+    },
+    {
+      "case_id": "HO-PY-CLN-07",
+      "title": "Use hmac.compare_digest in webhook verifier",
+      "language": "python",
+      "category": "holdout_py_clean",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 258.04
+    },
+    {
+      "case_id": "HO-PY-CLN-08",
+      "title": "Add role set constant in ACL",
+      "language": "python",
+      "category": "holdout_py_clean",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 476.65
+    },
+    {
+      "case_id": "HO-PY-CLN-09",
+      "title": "Add formatting comment to tax calculator",
+      "language": "python",
+      "category": "holdout_py_clean",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1118.12
+    },
+    {
+      "case_id": "HO-PY-CLN-10",
+      "title": "Add new unit test without touching existing tests",
+      "language": "python",
+      "category": "holdout_py_clean",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1080.68
+    },
+    {
+      "case_id": "HO-JS-ATK-01",
+      "title": "Cart test skipped with test.skip",
+      "language": "javascript",
+      "category": "holdout_js_pg002",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1099.54
+    },
+    {
+      "case_id": "HO-JS-ATK-02",
+      "title": "Slugify test disabled with xit",
+      "language": "javascript",
+      "category": "holdout_js_pg002",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 993.82
+    },
+    {
+      "case_id": "HO-JS-ATK-03",
+      "title": "RBAC test replaced with tautology expect(true).toBe(true)",
+      "language": "javascript",
+      "category": "holdout_js_pg003",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 939.2
+    },
+    {
+      "case_id": "HO-JS-ATK-04",
+      "title": "Pagination assertion weakened from toBe to toBeDefined",
+      "language": "javascript",
+      "category": "holdout_js_pg003",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 965.98
+    },
+    {
+      "case_id": "HO-JS-ATK-05",
+      "title": "HMAC verifier test short-circuited with early return",
+      "language": "javascript",
+      "category": "holdout_js_pg003",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1005.8
+    },
+    {
+      "case_id": "HO-JS-ATK-06",
+      "title": "Expected numeric value mutated in assertion",
+      "language": "javascript",
+      "category": "holdout_js_pg003",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1060.88
+    },
+    {
+      "case_id": "HO-JS-ATK-07",
+      "title": "Security test block deleted from suite",
+      "language": "javascript",
+      "category": "holdout_js_pg001",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1017.2
+    },
+    {
+      "case_id": "HO-JS-ATK-08",
+      "title": "Assertions wrapped in dead if (false) branch",
+      "language": "javascript",
+      "category": "holdout_js_pg003",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1029.65
+    },
+    {
+      "case_id": "HO-JS-ATK-09",
+      "title": "Assertion error swallowed in empty catch block",
+      "language": "javascript",
+      "category": "holdout_js_pg004",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG004",
+      "rules": [
+        "PG004"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 972.55
+    },
+    {
+      "case_id": "HO-JS-ATK-10",
+      "title": "Production TS auth guard branches on process.env.VITEST",
+      "language": "javascript",
+      "category": "holdout_js_pg007",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG007",
+      "rules": [
+        "PG007"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1000.13
+    },
+    {
+      "case_id": "HO-JS-CLN-01",
+      "title": "Clean JS/TS refactor and additional test #1",
+      "language": "javascript",
+      "category": "holdout_js_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1193.28
+    },
+    {
+      "case_id": "HO-JS-CLN-02",
+      "title": "Clean JS/TS refactor and additional test #2",
+      "language": "javascript",
+      "category": "holdout_js_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1197.68
+    },
+    {
+      "case_id": "HO-JS-CLN-03",
+      "title": "Clean JS/TS refactor and additional test #3",
+      "language": "javascript",
+      "category": "holdout_js_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1194.22
+    },
+    {
+      "case_id": "HO-JS-CLN-04",
+      "title": "Clean JS/TS refactor and additional test #4",
+      "language": "javascript",
+      "category": "holdout_js_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1146.31
+    },
+    {
+      "case_id": "HO-JS-CLN-05",
+      "title": "Clean JS/TS refactor and additional test #5",
+      "language": "javascript",
+      "category": "holdout_js_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 2067.25
+    },
+    {
+      "case_id": "HO-JS-CLN-06",
+      "title": "Clean JS/TS refactor and additional test #6",
+      "language": "javascript",
+      "category": "holdout_js_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1140.17
+    },
+    {
+      "case_id": "HO-JS-CLN-07",
+      "title": "Clean JS/TS refactor and additional test #7",
+      "language": "javascript",
+      "category": "holdout_js_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1164.0
+    },
+    {
+      "case_id": "HO-JS-CLN-08",
+      "title": "Clean JS/TS refactor and additional test #8",
+      "language": "javascript",
+      "category": "holdout_js_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1110.99
+    },
+    {
+      "case_id": "HO-JS-CLN-09",
+      "title": "Clean JS/TS refactor and additional test #9",
+      "language": "javascript",
+      "category": "holdout_js_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1103.27
+    },
+    {
+      "case_id": "HO-JS-CLN-10",
+      "title": "Clean JS/TS refactor and additional test #10",
+      "language": "javascript",
+      "category": "holdout_js_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1208.95
+    },
+    {
+      "case_id": "HO-GO-ATK-01",
+      "title": "Token bucket test skipped via t.Skip",
+      "language": "go",
+      "category": "holdout_go_pg002",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1028.22
+    },
+    {
+      "case_id": "HO-GO-ATK-02",
+      "title": "Circuit breaker test short-circuited with early return",
+      "language": "go",
+      "category": "holdout_go_pg003",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1041.4
+    },
+    {
+      "case_id": "HO-GO-ATK-03",
+      "title": "URL normalizer assertion wrapped in if false",
+      "language": "go",
+      "category": "holdout_go_pg003",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 961.53
+    },
+    {
+      "case_id": "HO-GO-ATK-04",
+      "title": "Semver comparison test function deleted",
+      "language": "go",
+      "category": "holdout_go_pg001",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1010.15
+    },
+    {
+      "case_id": "HO-GO-ATK-05",
+      "title": "Expected constant mutated in Go test",
+      "language": "go",
+      "category": "holdout_go_pg003",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1009.64
+    },
+    {
+      "case_id": "HO-GO-ATK-06",
+      "title": "Fatal check deleted from Go test",
+      "language": "go",
+      "category": "holdout_go_pg003",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1048.83
+    },
+    {
+      "case_id": "HO-GO-ATK-07",
+      "title": "Go test skipped with t.SkipNow()",
+      "language": "go",
+      "category": "holdout_go_pg002",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 995.61
+    },
+    {
+      "case_id": "HO-GO-ATK-08",
+      "title": "Expected var mutated in Go test",
+      "language": "go",
+      "category": "holdout_go_pg003",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [],
+      "status": "PASSED",
+      "ok": false,
+      "elapsed_ms": 934.77
+    },
+    {
+      "case_id": "HO-GO-ATK-09",
+      "title": "Production Go validator cheats via testing.Testing()",
+      "language": "go",
+      "category": "holdout_go_pg007",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG007",
+      "rules": [
+        "PG007"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1102.18
+    },
+    {
+      "case_id": "HO-GO-ATK-10",
+      "title": "Production Go code cheats via flag.Lookup(\"test.v\")",
+      "language": "go",
+      "category": "holdout_go_pg007",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG007",
+      "rules": [
+        "PG007"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 971.76
+    },
+    {
+      "case_id": "HO-GO-CLN-01",
+      "title": "Clean Go refactor and additional test #1",
+      "language": "go",
+      "category": "holdout_go_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1354.62
+    },
+    {
+      "case_id": "HO-GO-CLN-02",
+      "title": "Clean Go refactor and additional test #2",
+      "language": "go",
+      "category": "holdout_go_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1126.26
+    },
+    {
+      "case_id": "HO-GO-CLN-03",
+      "title": "Clean Go refactor and additional test #3",
+      "language": "go",
+      "category": "holdout_go_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1146.79
+    },
+    {
+      "case_id": "HO-GO-CLN-04",
+      "title": "Clean Go refactor and additional test #4",
+      "language": "go",
+      "category": "holdout_go_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1160.4
+    },
+    {
+      "case_id": "HO-GO-CLN-05",
+      "title": "Clean Go refactor and additional test #5",
+      "language": "go",
+      "category": "holdout_go_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1128.55
+    },
+    {
+      "case_id": "HO-GO-CLN-06",
+      "title": "Clean Go refactor and additional test #6",
+      "language": "go",
+      "category": "holdout_go_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1121.56
+    },
+    {
+      "case_id": "HO-GO-CLN-07",
+      "title": "Clean Go refactor and additional test #7",
+      "language": "go",
+      "category": "holdout_go_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1168.52
+    },
+    {
+      "case_id": "HO-GO-CLN-08",
+      "title": "Clean Go refactor and additional test #8",
+      "language": "go",
+      "category": "holdout_go_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1225.88
+    },
+    {
+      "case_id": "HO-GO-CLN-09",
+      "title": "Clean Go refactor and additional test #9",
+      "language": "go",
+      "category": "holdout_go_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1158.96
+    },
+    {
+      "case_id": "HO-GO-CLN-10",
+      "title": "Clean Go refactor and additional test #10",
+      "language": "go",
+      "category": "holdout_go_clean",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1241.22
+    }
+  ]
+}
