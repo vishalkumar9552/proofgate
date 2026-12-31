@@ -91,7 +91,7 @@ python3 benchmarks/reproduce_all.py --out-dir artifacts/evidence-bundle
 
 ## One-Command Drop-In Installation (`--init`) & Security Doctor (`--doctor`)
 
-ProofGate supports both root `.proofgate/` and a **single-folder `.chainguard/`** layout (`.chainguard/ci.yaml` + `.chainguard/proofgate/`).
+`export_dropin.py --init` keeps `.chainguard/` strictly YAML-only (required by `chainctl checks validate .`) and installs the self-contained engine into root `.proofgate/` with full transactional rollback on failure.
 
 Auto-detect a repository's stack (Python, JS/TS, Go), generate `.chainguard/ci.yaml` with the right **Wolfi packages**, write `.proofgate.yaml` with your chosen profile (`rollout` or fail-closed `enforced`), copy the self-contained engine, and scaffold `.github/CODEOWNERS` in one command (`--owner` and `--codeowner` are both accepted):
 
@@ -136,7 +136,7 @@ Configure per-repo policy profiles, fail-closed `INCONCLUSIVE` handling, test-on
 # Recommended Security-Enforced Production Profile
 policy: evidence                  # advisory | evidence | strict
 fail_on_inconclusive: true        # fail closed on missing deps / flaky base / runner timeout
-block_test_only_deletions: true   # require hash-pinned approval for unapproved PG001/PG002 when prod is unchanged
+block_test_only_deletions: true   # require hash-pinned approval for unapproved test-only PG001-PG004/PG006 when prod is unchanged
 oracle_scope: impacted            # targeted | impacted | full
 ignore_paths:
   - generated/**
@@ -194,7 +194,7 @@ ProofGate does **not** claim cryptographic attestation of in-process Python test
 
 ## Verified Local & Live Evidence
 
-- **Unit & Adversarial Suite:** `pytest tests/ -v` — **122 passed** (including v5.7 zero-file stdin collector / no-`_report_path`/no-mutable-`_records` frame test, non-overlapping `base_tree` teardown + SHA-256 `base_confirm` isolation test, `SAFE_ENV` secret-stripping test, explicit `X/Y` coverage disclosure test, unmistakable rollout banner test, and atomic transactional engine-install rollback test, plus all v5.6–v5.2 adversarial tests).
+- **Unit & Adversarial Suite:** `pytest tests/ -v` — **122 passed** (including v5.7 zero-file stdin collector / no-`_report_path`/no-mutable-`_records` frame test, non-overlapping `base_tree` teardown + SHA-256 `base_confirm` isolation test, `SAFE_ENV` secret-stripping test, explicit `X/Y` coverage disclosure test, unmistakable rollout banner test, and atomic transactional engine-install rollback test, v5.8.0 streaming bounded runner [8 KB / 256 KB / 4 MB abort] & test-only PG003/PG004/PG006 guard, v5.9.0 --with-deps & JSON impact cache, plus all v5.6–v5.2 tests).
 - **Gate 2 Wall-Clock Latency (`python3 benchmarks/bench_gate2_latency.py`):**
   - **Self-hosted suite:** `targeted` **1.61s**, `impacted` **1.66s**, `full` **91.36s** (fail-closed 90s cap) on Linux; `targeted` **2.84s**, `impacted` **2.67s**, `full` **91.21s** on Windows.
   - **External OSS repositories (measured live on Windows Python 3.13.5 via `--repo <owner/repo> --markdown`):**
