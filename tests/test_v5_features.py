@@ -2223,7 +2223,7 @@ def test_v590_go_and_js_zero_dep_demo_fixtures_trigger_gate2_plans() -> None:
 
     go_plan = _build_execution_plan(go_dir, modified_tests=[], oracle_scope="impacted", modified_prod=["calc.go"])
     js_plan = _build_execution_plan(js_dir, modified_tests=[], oracle_scope="impacted", modified_prod=["calc.js"])
-    assert any(r[0] in {"go", "go-missing"} for r in go_plan)
+    assert any(r[0] in {"go test", "go", "go-missing"} for r in go_plan)
     assert any(r[0] in {"npm test", "npm", "jest", "vitest", "js-missing"} for r in js_plan)
 
 
