@@ -218,7 +218,7 @@ def test_wolfi_hint_on_missing_dependency(tmp_path: Path) -> None:
     repo, base_sha = _init_repo(
         tmp_path,
         {
-            "web.py": "import flask\ndef hi():\n    return 'hi'\n",
+            "web.py": "import nonexistent_wolfi_pkg_xyz\ndef hi():\n    return 'hi'\n",
             "test_web.py": (
                 "import unittest\nfrom web import hi\n\n"
                 "class TestWeb(unittest.TestCase):\n"
@@ -226,7 +226,7 @@ def test_wolfi_hint_on_missing_dependency(tmp_path: Path) -> None:
             ),
         },
     )
-    (repo / "web.py").write_text("import flask\ndef hi():\n    return 'hello'\n", encoding="utf-8")
+    (repo / "web.py").write_text("import nonexistent_wolfi_pkg_xyz\ndef hi():\n    return 'hello'\n", encoding="utf-8")
     (repo / "test_web.py").write_text(
         "import unittest\nfrom web import hi\n\n"
         "class TestWeb(unittest.TestCase):\n"
@@ -239,8 +239,8 @@ def test_wolfi_hint_on_missing_dependency(tmp_path: Path) -> None:
     rep = run_proofgate(repo, mode="oracle", explicit_base=base_sha, policy="evidence")
     assert rep.oracle_status == GateStatus.SKIPPED
     assert rep.oracle_detail is not None
-    if rep.oracle_detail.missing_module == "flask":
-        assert "py3-flask" in rep.oracle_detail.reason
+    if rep.oracle_detail.missing_module == "nonexistent_wolfi_pkg_xyz":
+        assert "py3-nonexistent-wolfi-pkg-xyz" in rep.oracle_detail.reason
 
 
 def test_makefile_workflow_if_false_and_go_build_ignore() -> None:
@@ -486,11 +486,11 @@ def test_export_dropin_init_auto_detects_python_js_go_wolfi_packages(tmp_path: P
 
     res = init_repo_dropin(target, owner="vishalkumar9552")
     pkgs = res["packages"]
-    for expected in ("git", "python-3.13", "py3-flask", "py3-pytest", "py3-requests", "nodejs", "npm", "go"):
+    for expected in ("git", "python-3.13", "py3-nonexistent-wolfi-pkg-xyz", "py3-pytest", "py3-requests", "nodejs", "npm", "go"):
         assert expected in pkgs
 
     ci_text = (target / ".chainguard" / "ci.yaml").read_text(encoding="utf-8")
-    assert "- py3-flask" in ci_text
+    assert "- py3-nonexistent-wolfi-pkg-xyz" in ci_text
     assert "- nodejs" in ci_text
     assert "- go" in ci_text
     assert (target / ".chainguard" / "proofgate" / "proofgate.py").is_file()
