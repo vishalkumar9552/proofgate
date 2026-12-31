@@ -3,7 +3,8 @@
 Caches ONLY per-file Python AST `(imports, dynamic)` extraction—never security
 verdicts or cross-PR test selections—keyed by:
   - engine/parser fingerprint (`PROOFGATE_VERSION` + SHA-256 of `impact_cache.py`)
-  - repository context fingerprint (`.proofgate.yaml` + Python/test manifests)
+  - cross-language context fingerprint (Python, JS/TS, Go manifests, runner configs,
+    Python minor version, `oracle_scope`, and `max_escalation_files`)
   - raw file SHA-256 bytes
 
 Security invariant: any malformed/unreadable cache file, `SyntaxError`, or
@@ -18,25 +19,42 @@ import hashlib
 import json
 import os
 import secrets
+import sys
 import tempfile
 from pathlib import Path
 
 try:
     from __init__ import PROOFGATE_VERSION
 except ImportError:  # pragma: no cover
-    PROOFGATE_VERSION = "5.10.0"
+    PROOFGATE_VERSION = "5.11.0"
 
-CACHE_SCHEMA_VERSION = 2
+CACHE_SCHEMA_VERSION = 3
 
 _CONTEXT_MANIFESTS = (
+    # ProofGate & Python
     ".proofgate.yaml",
     "pyproject.toml",
     "requirements.txt",
     "requirements-dev.txt",
     "requirements-test.txt",
     "setup.cfg",
+    "setup.py",
     "pytest.ini",
     "tox.ini",
+    # Node / JS / TS
+    "package.json",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "tsconfig.json",
+    "jest.config.js",
+    "jest.config.ts",
+    "jest.config.cjs",
+    "jest.config.mjs",
+    "vitest.config.js",
+    "vitest.config.ts",
+    # Go
+    "go.mod",
+    "go.sum",
 )
 
 
@@ -51,9 +69,19 @@ def engine_fingerprint() -> str:
     return f"{PROOFGATE_VERSION}:{h.hexdigest()[:16]}"
 
 
-def compute_context_fingerprint(tree_root: Path) -> str:
-    """Hash repo-level config and dependency manifests that can alter test discovery."""
+def compute_context_fingerprint(
+    tree_root: Path,
+    *,
+    oracle_scope: str = "impacted",
+    max_escalation_files: int = 40,
+    extra_salt: str = "",
+) -> str:
+    """Hash cross-language config, dependency manifests, runner settings, and runtime version."""
     h = hashlib.sha256()
+    h.update(f"py={sys.version_info.major}.{sys.version_info.minor}\0".encode("utf-8"))
+    h.update(f"scope={oracle_scope}\0max_esc={max_escalation_files}\0".encode("utf-8"))
+    if extra_salt:
+        h.update(f"salt={extra_salt}\0".encode("utf-8"))
     for rel in _CONTEXT_MANIFESTS:
         fp = tree_root / rel
         if fp.is_file():
@@ -109,12 +137,7 @@ def _load_cache(
     expected_engine_fp: str,
     expected_context_fp: str,
 ) -> tuple[dict[str, dict[str, object]], bool]:
-    """Return (files_map, cache_corrupt_or_unreadable).
-
-    - Missing cache file -> ({}, False) (cold cache, not an error).
-    - Valid cache with mismatched engine/context fingerprint -> ({}, False) (clean invalidation).
-    - Malformed JSON, wrong types, or unreadable file -> ({}, True) (escalate conservatively).
-    """
+    """Return (files_map, cache_corrupt_or_unreadable)."""
     if not cache_path.exists():
         return {}, False
     try:
@@ -174,7 +197,6 @@ def get_or_parse_test_imports(
     misses = 0
     dirty = cache_corrupt
 
-    # Prune entries for deleted files so stale paths never accumulate across PRs.
     stale_keys = [k for k in list(cached_files.keys()) if not (tree_root / k).is_file()]
     if stale_keys:
         for k in stale_keys:

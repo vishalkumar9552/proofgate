@@ -34,7 +34,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from impact_cache import get_or_parse_test_imports
+from impact_cache import compute_context_fingerprint, get_or_parse_test_imports
 from git_diff import ChangedFile
 from models import Finding, GateStatus, OracleResult, RuleCode, Severity
 from parsers import detect_language, is_production_code_file, is_test_file
@@ -548,8 +548,11 @@ def _discover_impacted_python_tests(
         return selected
 
     matched_prod_files: set[str] = set()
+    ctx_fp = compute_context_fingerprint(
+        tree_root, oracle_scope="impacted", max_escalation_files=max_escalation_files
+    )
     imports_by_rel, dynamic_detected, _stats = get_or_parse_test_imports(
-        tree_root, all_py_tests, cache_path=cache_path
+        tree_root, all_py_tests, cache_path=cache_path, context_fingerprint=ctx_fp
     )
 
     for rel in all_py_tests:
@@ -568,7 +571,7 @@ def _discover_impacted_python_tests(
             if not any(part in {".git", ".venv", "venv", "node_modules", "examples"} for part in cf.relative_to(tree_root).parts)
         ]
         if conftest_rels:
-            _, cf_dyn, _ = get_or_parse_test_imports(tree_root, conftest_rels, cache_path=cache_path)
+            _, cf_dyn, _ = get_or_parse_test_imports(tree_root, conftest_rels, cache_path=cache_path, context_fingerprint=ctx_fp)
             if cf_dyn:
                 dynamic_detected = True
 

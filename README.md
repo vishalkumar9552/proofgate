@@ -4,7 +4,7 @@
 
 **Built for [Checkmate: The AI Security Hackathon](https://www.wemakedevs.org/hackathons/checkmate) (WeMakeDevs × Chainguard, Track 02 — *The Rook: Keep Your Agent in Check* + Firedrill Side Track).**
 
-Coding agents routinely "make CI green" by weakening assertions, deleting or skipping tests, monkeypatching test runners, or editing CI/agent configs instead of fixing broken production code. **ProofGate (v5.10.0)** is a deterministic, zero-API-key, zero-`pip`-dependency **Chainguard Check** written in pure Python 3.13 stdlib that proves whether a PR actually hid a behavioral regression—using **isolated `git worktree` two-tree Base-Oracle Replay**, a **`close_fds=True` `python3 -P` supervisor (zero inherited reporting FDs and zero signing keys in the child process)**, **full canonical base-test inventories**, and **3-level replay scope (`targeted | impacted | full`)**—and returns a secret-redacted **JSON Agent Repair Contract** (with ready-to-apply `restore_test_diff` and `changed_prod_hunks`) plus **SARIF 2.1.0** output.
+Coding agents routinely "make CI green" by weakening assertions, deleting or skipping tests, monkeypatching test runners, or editing CI/agent configs instead of fixing broken production code. **ProofGate (v5.11.0)** is a deterministic, zero-API-key, zero-`pip`-dependency **Chainguard Check** written in pure Python 3.13 stdlib that proves whether a PR actually hid a behavioral regression—using **isolated `git worktree` two-tree Base-Oracle Replay**, a **`close_fds=True` `python3 -P` supervisor (zero inherited reporting FDs and zero signing keys in the child process)**, **full canonical base-test inventories**, and **3-level replay scope (`targeted | impacted | full`)**—and returns a secret-redacted **JSON Agent Repair Contract** (with ready-to-apply `restore_test_diff` and `changed_prod_hunks`) plus **SARIF 2.1.0** output.
 
 ---
 
@@ -106,7 +106,7 @@ python3 scripts/export_dropin.py --init /path/to/your-repo --owner @your-handle 
 python3 scripts/export_dropin.py --init /path/to/your-repo --codeowner @your-handle --profile enforced --with-deps
 
 # Explicit Node lifecycle-script allowlist (runs npm ci --ignore-scripts first, then npm rebuild ONLY for approved packages; Go enforces GOPROXY + GOSUMDB + go mod verify)
-python3 scripts/export_dropin.py --init /path/to/your-repo --codeowner @your-handle --profile enforced --with-deps --dep-profile allowlist --allow-script esbuild
+python3 scripts/export_dropin.py --init /path/to/your-repo --codeowner @your-handle --profile enforced --with-deps --dep-profile allowlist --allow-script esbuild@0.24.0#sha512-<integrity>
 
 # Switching an existing .proofgate.yaml to a different profile requires --force (never silently retains an insecure profile)
 python3 scripts/export_dropin.py --init /path/to/your-repo --codeowner @your-handle --profile enforced --force
@@ -197,7 +197,7 @@ ProofGate does **not** claim cryptographic attestation of in-process Python test
 
 ## Verified Local & Live Evidence
 
-- **Unit & Adversarial Suite:** `pytest tests/ -v` — **128 passed** (including v5.7 zero-file stdin collector / no-`_report_path`/no-mutable-`_records` frame test, non-overlapping `base_tree` teardown + SHA-256 `base_confirm` isolation test, `SAFE_ENV` secret-stripping test, explicit `X/Y` coverage disclosure test, unmistakable rollout banner test, and atomic transactional engine-install rollback test, v5.8.0 streaming bounded runner [8 KB / 256 KB / 4 MB abort] & test-only PG003/PG004/PG006 guard, v5.9.0 `--with-deps` & Go/JS fixtures, v5.10.0 fingerprinted fail-closed impact cache, plus all v5.6–v5.2 tests).
+- **Unit & Adversarial Suite:** `pytest tests/ -v` — **131 passed** (including v5.7 zero-file stdin collector / no-`_report_path`/no-mutable-`_records` frame test, non-overlapping `base_tree` teardown + SHA-256 `base_confirm` isolation test, `SAFE_ENV` secret-stripping test, explicit `X/Y` coverage disclosure test, unmistakable rollout banner test, and atomic transactional engine-install rollback test, v5.8.0 streaming bounded runner [8 KB / 256 KB / 4 MB abort] & test-only PG003/PG004/PG006 guard, v5.9.0 `--with-deps` & Go/JS fixtures, v5.10.0 fingerprinted fail-closed impact cache, plus all v5.6–v5.2 tests).
 - **Gate 2 Wall-Clock Latency (`python3 benchmarks/bench_gate2_latency.py`):**
   - **Self-hosted suite:** `targeted` **1.61s**, `impacted` **1.66s**, `full` **91.36s** (fail-closed 90s cap) on Linux; `targeted` **2.84s**, `impacted` **2.67s**, `full` **91.21s** on Windows.
   - **External OSS repositories (measured live on Windows Python 3.13.5 via `--repo <owner/repo> --markdown`):**

@@ -263,7 +263,55 @@ _WOLFI_PY_MAP: dict[str, str] = {
 
 
 _SAFE_NPM_PKG_RE = re.compile(r"^(?:@[a-z0-9._-]+/)?[a-z0-9._-]+$")
+_SAFE_NPM_VER_RE = re.compile(r"^[0-9A-Za-z._+-]+$")
+_SAFE_INTEGRITY_RE = re.compile(r"^sha(?:256|384|512)-[A-Za-z0-9+/=]+$")
 VALID_DEP_PROFILES = ("safe", "allowlist", "unsupported")
+
+
+def _parse_locked_script_spec(raw_spec: str) -> tuple[str, str, str]:
+    """Parse strict lockfile-bound approval '<pkg>@<version>[#<integrity>]' (rejects unpinned names)."""
+    spec = raw_spec.strip()
+    integrity = ""
+    if "#" in spec:
+        spec, integrity = spec.split("#", 1)
+        if not _SAFE_INTEGRITY_RE.match(integrity):
+            raise ValueError(f"Invalid integrity hash in allow_scripts: {raw_spec!r}")
+    at_idx = spec.rfind("@")
+    if at_idx <= 0:
+        raise ValueError(
+            f"Unpinned npm package in allow_scripts: {raw_spec!r}. "
+            "Must pin exact lockfile version as '<pkg>@<version>' or '<pkg>@<version>#<integrity>'."
+        )
+    pkg = spec[:at_idx]
+    ver = spec[at_idx + 1 :]
+    if not _SAFE_NPM_PKG_RE.match(pkg) or not _SAFE_NPM_VER_RE.match(ver):
+        raise ValueError(f"Invalid npm package/version in allow_scripts: {raw_spec!r}")
+    return pkg, ver, integrity
+
+
+def _load_npm_lockfile_packages(repo_root: Path) -> dict[str, dict[str, str]]:
+    """Return {pkg_name: {'version': ..., 'integrity': ...}} from package-lock.json / npm-shrinkwrap.json."""
+    locked: dict[str, dict[str, str]] = {}
+    for lf_name in ("package-lock.json", "npm-shrinkwrap.json"):
+        lf = repo_root / lf_name
+        if not lf.is_file():
+            continue
+        try:
+            data = json.loads(lf.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        packages = data.get("packages") if isinstance(data, dict) else None
+        if isinstance(packages, dict):
+            for pkg_path, meta in packages.items():
+                if not isinstance(meta, dict):
+                    continue
+                name = pkg_path.rsplit("node_modules/", 1)[-1] if "node_modules/" in pkg_path else pkg_path
+                if name:
+                    locked[name] = {
+                        "version": str(meta.get("version", "")),
+                        "integrity": str(meta.get("integrity", "")),
+                    }
+    return locked
 
 
 def _detect_npm_install_script_packages(repo_root: Path) -> list[str]:
@@ -299,16 +347,16 @@ def detect_dependency_plan(
     if dep_profile not in VALID_DEP_PROFILES:
         raise ValueError(f"Unsupported dep_profile {dep_profile!r}; expected one of {VALID_DEP_PROFILES}.")
 
+    approved_specs: list[tuple[str, str, str]] = []
     approved_scripts: list[str] = []
     if allow_scripts:
-        for raw_pkg in allow_scripts:
-            pkg = raw_pkg.strip()
-            if not _SAFE_NPM_PKG_RE.match(pkg):
-                raise ValueError(f"Invalid npm package name in allow_scripts: {raw_pkg!r}")
+        for raw_spec in allow_scripts:
+            pkg, ver, integrity = _parse_locked_script_spec(raw_spec)
             if pkg not in approved_scripts:
                 approved_scripts.append(pkg)
-    if dep_profile == "allowlist" and not approved_scripts:
-        raise ValueError("dep_profile='allowlist' requires at least one approved package via --allow-script.")
+                approved_specs.append((pkg, ver, integrity))
+    if dep_profile == "allowlist" and not approved_specs:
+        raise ValueError("dep_profile='allowlist' requires at least one lockfile-pinned package via --allow-script <pkg>@<version>[#<integrity>].")
 
     plan: dict[str, object] = {
         "dep_profile": dep_profile,
@@ -354,7 +402,19 @@ def detect_dependency_plan(
             setup_cmds.append("npm ci --ignore-scripts --no-audit --no-fund")
             egress_hosts.append("registry.npmjs.org")
             if dep_profile == "allowlist":
-                for pkg in approved_scripts:
+                locked_pkgs = _load_npm_lockfile_packages(repo_root)
+                for pkg, req_ver, req_int in approved_specs:
+                    entry = locked_pkgs.get(pkg)
+                    if not entry:
+                        raise ValueError(f"Lockfile mismatch: approved script package {pkg!r} is not present in package-lock.json.")
+                    if entry.get("version") != req_ver:
+                        raise ValueError(
+                            f"Lockfile drift for {pkg!r}: approved version {req_ver!r} != locked version {entry.get('version')!r}."
+                        )
+                    if req_int and entry.get("integrity") != req_int:
+                        raise ValueError(
+                            f"Lockfile integrity drift for {pkg!r}@{req_ver}: approved integrity does not match package-lock.json."
+                        )
                     setup_cmds.append(f"npm rebuild {pkg}")
                 unapproved = [p for p in script_pkgs if p not in approved_scripts]
                 if unapproved:
@@ -412,8 +472,18 @@ def _inject_gate2_dependency_setup(ci_text: str, dep_plan: dict[str, object]) ->
     py_anchor = "        raise SystemExit(subprocess.call("
     py_pos = after.find(py_anchor)
     if py_pos != -1:
-        py_setup = "".join(f'        subprocess.run({c!r}.split(), check=False);\n' for c in cmds)
+        py_setup = (
+            "        # Phase 1: Isolated dependency provisioning (constrained proxy, zero secrets)\n"
+            + "".join(f'        subprocess.run({c!r}.split(), check=False);\n' for c in cmds)
+            + '        # Phase 2: Offline Base-Oracle Replay (registries disabled during test execution)\n'
+            + '        offline_env = {**os.environ, "GOPROXY": "off", "NPM_CONFIG_OFFLINE": "true", "PIP_NO_INDEX": "1"};\n'
+        )
         after = after[:py_pos] + py_setup + after[py_pos:]
+        after = after.replace(
+            'raise SystemExit(subprocess.call([sys.executable, "-I", os.path.join(d, pkg, "proofgate.py"), "--mode", "all", "--format", "chainguard"]))',
+            'raise SystemExit(subprocess.call([sys.executable, "-I", os.path.join(d, pkg, "proofgate.py"), "--mode", "all", "--format", "chainguard"], env=offline_env))',
+            1,
+        )
         after = after.replace(marker + "\n", marker + "\n" + comment_line, 1)
     else:
         set_eu = "        set -eu\n"

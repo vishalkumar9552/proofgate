@@ -2439,7 +2439,7 @@ def test_v5101_dep_profile_allowlist_runs_rebuild_only_for_approved_packages_and
             {
                 "lockfileVersion": 3,
                 "packages": {
-                    "node_modules/esbuild": {"hasInstallScript": True},
+                    "node_modules/esbuild": {"version": "0.24.0", "integrity": "sha512-abc123==", "hasInstallScript": True},
                     "node_modules/evil-pkg": {"hasInstallScript": True},
                 },
             }
@@ -2447,13 +2447,13 @@ def test_v5101_dep_profile_allowlist_runs_rebuild_only_for_approved_packages_and
         encoding="utf-8",
     )
 
-    with _pytest.raises(ValueError, match="at least one approved package"):
+    with _pytest.raises(ValueError, match="at least one lockfile-pinned package"):
         mod.detect_dependency_plan(repo, dep_profile="allowlist", allow_scripts=[])
 
-    with _pytest.raises(ValueError, match="Invalid npm package name"):
+    with _pytest.raises(ValueError, match="Unpinned npm package|Invalid npm package"):
         mod.detect_dependency_plan(repo, dep_profile="allowlist", allow_scripts=["esbuild; rm -rf /"])
 
-    plan = mod.detect_dependency_plan(repo, dep_profile="allowlist", allow_scripts=["esbuild"])
+    plan = mod.detect_dependency_plan(repo, dep_profile="allowlist", allow_scripts=["esbuild@0.24.0#sha512-abc123=="])
     assert plan["gate2_setup_commands"] == [
         "npm ci --ignore-scripts --no-audit --no-fund",
         "npm rebuild esbuild",
@@ -2480,3 +2480,105 @@ def test_v5101_dep_profile_unsupported_skips_npm_and_emits_inconclusive_reason(t
     assert plan["node_mode"] == "unsupported"
     assert plan["gate2_setup_commands"] == []
     assert "INCONCLUSIVE" in str(plan["inconclusive_reason"])
+
+
+def test_v5110_impact_cache_invalidates_on_js_go_manifests_and_scope_changes(tmp_path: Path) -> None:
+    """v5.11.0: Cross-language context fingerprint invalidates cache when package-lock.json, go.sum, or oracle_scope changes."""
+    from impact_cache import compute_context_fingerprint, get_or_parse_test_imports
+
+    repo = tmp_path / "xlang-cache"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "tests" / "test_x.py").write_text("import mod\ndef test_x(): assert True\n", encoding="utf-8")
+    (repo / "package-lock.json").write_text('{"lockfileVersion": 3}\n', encoding="utf-8")
+    (repo / "go.sum").write_text("example.com/a v1.0.0 h1:aaa=\n", encoding="utf-8")
+    cpath = tmp_path / "xlang.json"
+
+    fp1 = compute_context_fingerprint(repo, oracle_scope="impacted", max_escalation_files=40)
+    fp_full = compute_context_fingerprint(repo, oracle_scope="full", max_escalation_files=40)
+    assert fp1 != fp_full
+
+    _, _, st1 = get_or_parse_test_imports(repo, ["tests/test_x.py"], cache_path=cpath)
+    assert st1 == {"hits": 0, "misses": 1}
+    _, _, st2 = get_or_parse_test_imports(repo, ["tests/test_x.py"], cache_path=cpath)
+    assert st2 == {"hits": 1, "misses": 0}
+
+    # Changing go.sum invalidates cross-language context fingerprint
+    (repo / "go.sum").write_text("example.com/a v1.1.0 h1:bbb=\n", encoding="utf-8")
+    _, _, st3 = get_or_parse_test_imports(repo, ["tests/test_x.py"], cache_path=cpath)
+    assert st3 == {"hits": 0, "misses": 1}
+
+    # Changing package-lock.json also invalidates
+    (repo / "package-lock.json").write_text('{"lockfileVersion": 3, "name": "changed"}\n', encoding="utf-8")
+    _, _, st4 = get_or_parse_test_imports(repo, ["tests/test_x.py"], cache_path=cpath)
+    assert st4 == {"hits": 0, "misses": 1}
+
+
+def test_v5110_lockfile_bound_script_approvals_block_unpinned_and_version_or_integrity_drift(tmp_path: Path) -> None:
+    """v5.11.0: --allow-script requires pkg@version[#integrity] verified against package-lock.json; drift fails closed."""
+    import importlib.util
+    import pytest as _pytest
+
+    exp_file = Path(__file__).resolve().parent.parent / "scripts" / "export_dropin.py"
+    spec = importlib.util.spec_from_file_location("export_dropin_v5110_lock", exp_file)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    repo = tmp_path / "drift-repo"
+    repo.mkdir()
+    (repo / "package.json").write_text('{"name":"demo","scripts":{"test":"jest"}}\n', encoding="utf-8")
+    (repo / "package-lock.json").write_text(
+        json.dumps(
+            {
+                "lockfileVersion": 3,
+                "packages": {
+                    "node_modules/esbuild": {
+                        "version": "0.24.0",
+                        "integrity": "sha512-validHash==",
+                        "hasInstallScript": True,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with _pytest.raises(ValueError, match="Unpinned npm package"):
+        mod.detect_dependency_plan(repo, dep_profile="allowlist", allow_scripts=["esbuild"])
+
+    with _pytest.raises(ValueError, match="Lockfile drift"):
+        mod.detect_dependency_plan(repo, dep_profile="allowlist", allow_scripts=["esbuild@0.25.0"])
+
+    with _pytest.raises(ValueError, match="Lockfile integrity drift"):
+        mod.detect_dependency_plan(repo, dep_profile="allowlist", allow_scripts=["esbuild@0.24.0#sha512-wrongHash=="])
+
+    ok = mod.detect_dependency_plan(repo, dep_profile="allowlist", allow_scripts=["esbuild@0.24.0#sha512-validHash=="])
+    assert ok["gate2_setup_commands"] == [
+        "npm ci --ignore-scripts --no-audit --no-fund",
+        "npm rebuild esbuild",
+    ]
+
+
+def test_v5110_gate2_separates_dep_setup_from_offline_replay_env(tmp_path: Path) -> None:
+    """v5.11.0: Gate 2 runs dependency setup first, then launches proofgate.py with GOPROXY=off, NPM_CONFIG_OFFLINE=true, PIP_NO_INDEX=1."""
+    import importlib.util
+
+    exp_file = Path(__file__).resolve().parent.parent / "scripts" / "export_dropin.py"
+    spec = importlib.util.spec_from_file_location("export_dropin_v5110_off", exp_file)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    repo = tmp_path / "offline-phase-repo"
+    repo.mkdir()
+    (repo / "go.mod").write_text("module example.com/demo\ngo 1.22\n", encoding="utf-8")
+    (repo / "go.sum").write_text("example.com/x v1.0.0 h1:abc=\n", encoding="utf-8")
+
+    res = mod.init_repo_dropin(repo, owner="@maint", profile="enforced", with_deps=True)
+    ci_yaml = Path(res["workflow_file"]).read_text(encoding="utf-8")
+    gate1, gate2 = ci_yaml.split("  proofgate-oracle:", 1)
+    assert "offline_env" not in gate1
+    assert '"GOPROXY": "off"' in gate2
+    assert '"NPM_CONFIG_OFFLINE": "true"' in gate2
+    assert '"PIP_NO_INDEX": "1"' in gate2
+    assert "env=offline_env" in gate2
