@@ -127,12 +127,20 @@ def _proofgate_bootstrap():
             _flush_records()
             return 1
 
-    # Append (do not prepend) untrusted repo root (and src/ layout if present) after trusted frameworks are loaded.
+    # Insert untrusted repo root (and src/ layout) AFTER stdlib but BEFORE site-packages
+    # so stdlib/pytest can never be shadowed, while repo packages (e.g. local tests/) beat
+    # stray third-party packages in site-packages (such as Anaconda's site-packages/tests).
+    _insert_idx = len(sys.path)
+    for _i, _p in enumerate(sys.path):
+        _low = (_p or "").replace("\\", "/").lower()
+        if "site-packages" in _low or "dist-packages" in _low:
+            _insert_idx = _i
+            break
     _src_dir = os.path.join(_work_dir, "src")
-    if os.path.isdir(_src_dir) and _src_dir not in sys.path:
-        sys.path.append(_src_dir)
     if _work_dir not in sys.path:
-        sys.path.append(_work_dir)
+        sys.path.insert(_insert_idx, _work_dir)
+    if os.path.isdir(_src_dir) and _src_dir not in sys.path:
+        sys.path.insert(_insert_idx, _src_dir)
 
     _watched_methods = (
         "assertEqual",
