@@ -371,7 +371,8 @@ def export_single_folder_dropin(
         _meta["workflow_backup"] = str(bak_path) if bak_path else ""
         _meta["workflow_notice"] = wf_notice
 
-    dest_engine = target_chainguard_dir / "proofgate"
+    # Keep .chainguard/ strictly YAML-only so `chainctl checks validate` accepts the layout.
+    dest_engine = target_chainguard_dir.parent / ".proofgate"
     hashes = _install_engine_atomically(src_engine, dest_engine)
     if _meta is not None:
         _meta["engine_file_count"] = str(len(hashes))
@@ -465,6 +466,7 @@ def init_repo_dropin(
     wf_meta: dict[str, str] = {}
     tracked_paths = [
         target_repo / ".chainguard",
+        target_repo / ".proofgate",
         target_repo / ".proofgate.yaml",
         target_repo / ".github" / "CODEOWNERS",
     ]

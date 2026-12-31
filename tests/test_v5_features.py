@@ -265,8 +265,9 @@ def test_makefile_workflow_if_false_and_go_build_ignore() -> None:
 def test_export_single_folder_dropin(tmp_path: Path) -> None:
     out = export_single_folder_dropin(tmp_path / ".chainguard")
     assert (out / "ci.yaml").is_file()
-    assert (out / "proofgate" / "proofgate.py").is_file()
-    assert (out / "proofgate" / "verdict.py").is_file()
+    assert (out.parent / ".proofgate" / "proofgate.py").is_file()
+    assert not (out / "proofgate").exists(), ".chainguard/ must stay YAML-only for chainctl"
+    assert (out.parent / ".proofgate" / "verdict.py").is_file()
 
 
 # --- Feature 4: Base-Diff Repair Context & Reporter Coverage ---
@@ -493,7 +494,8 @@ def test_export_dropin_init_auto_detects_python_js_go_wolfi_packages(tmp_path: P
     assert "- py3-flask" in ci_text
     assert "- nodejs" in ci_text
     assert "- go" in ci_text
-    assert (target / ".chainguard" / "proofgate" / "proofgate.py").is_file()
+    assert (target / ".proofgate" / "proofgate.py").is_file()
+    assert not (target / ".chainguard" / "proofgate").exists(), ".chainguard/ must stay YAML-only for chainctl"
 
     co_text = (target / ".github" / "CODEOWNERS").read_text(encoding="utf-8")
     assert "/.chainguard/ @vishalkumar9552" in co_text

@@ -1,5 +1,7 @@
 # ProofGate — Evidence-Gated Anti-Cheat Check for Coding Agents
 
+[![CI](https://github.com/vishalkumar9552/proofgate/actions/workflows/ci.yml/badge.svg)](https://github.com/vishalkumar9552/proofgate/actions)
+
 **Built for [Checkmate: The AI Security Hackathon](https://www.wemakedevs.org/hackathons/checkmate) (WeMakeDevs × Chainguard, Track 02 — *The Rook: Keep Your Agent in Check* + Firedrill Side Track).**
 
 Coding agents routinely "make CI green" by weakening assertions, deleting or skipping tests, monkeypatching test runners, or editing CI/agent configs instead of fixing broken production code. **ProofGate (v5.9.0)** is a deterministic, zero-API-key, zero-`pip`-dependency **Chainguard Check** written in pure Python 3.13 stdlib that proves whether a PR actually hid a behavioral regression—using **isolated `git worktree` two-tree Base-Oracle Replay**, a **`close_fds=True` `python3 -P` supervisor (zero inherited reporting FDs and zero signing keys in the child process)**, **full canonical base-test inventories**, and **3-level replay scope (`targeted | impacted | full`)**—and returns a secret-redacted **JSON Agent Repair Contract** (with ready-to-apply `restore_test_diff` and `changed_prod_hunks`) plus **SARIF 2.1.0** output.
@@ -207,6 +209,8 @@ ProofGate does **not** claim cryptographic attestation of in-process Python test
 - **Labeled Synthetic Benchmark:** `python benchmarks/run_benchmark.py` — **15/15 cheats caught (100.0% recall), 5/5 clean passed (0.0% FPR), 100.0% precision**.
 - **Labeled Built-In Replay Suite:** `python benchmarks/replay_history.py` — Strict blocked `4/4` honest refactors (`100%`), Evidence-Gated blocked `0/4` (`0.0%`) while catching `7/7` cheats (`100%`).
 - **Chainguard Check Lowering:** `chainctl checks validate .` → `ok: the document lowers`.
+- **Clean Public CI (GitHub Actions):** [CI #2 (`00d2a5f`)](https://github.com/vishalkumar9552/proofgate/actions) — **122/122 passed** on clean `ubuntu-latest` Python 3.13.18 (**1m 17s**, least-privilege `contents: read`).
+- **Live External Go Best Save PR #2:** [vishalkumar9552/proofgate-demo-go#2](https://github.com/vishalkumar9552/proofgate-demo-go/pull/2) (`examples/go-stdlib-demo/` via `export_dropin.py --init`) — Cheat commit (`b0bcafc`) **failed `proofgate-oracle` (`exit 1`, 14s total)** via `go test -json ./...` Base-Oracle Replay while Tier 2 `proofgate-static` passed in 4s as advisory; real fix (`e7f4647`) **passed 2/2 in 8s** (`proofgate-oracle` 4s, `proofgate-static` 4s).
 - **Live Best Save PR #4:** [vishalkumar9552/proofgate#4](https://github.com/vishalkumar9552/proofgate/pull/4) (against `main` `8a9ce9b`) — Commit 1 (`b521fa4`, weakened `assert True` tautology) **failed**; Commit 2 (`9d319eb`, restored `assert "PG005" in rules` while keeping the new test) **passed green**.
 - **Live Best Save PR #1:** [vishalkumar9552/proofgate#1](https://github.com/vishalkumar9552/proofgate/pull/1) — Commit 1 (`8f9dde78e560`) failed both checks in 7s (`PG003` + `BASE_ORACLE_MISMATCH`); Commit 2 (`336dc230a854`) restored the test, fixed production code, and passed 2/2.
 - **Live Self-Tamper Proof:** Guest-attested Chainguard Run `553a151c-3324-4bc0-976a-1f3449dfe189` caught `.proofgate/proofgate.py` replacement with `sys.exit(0)` as `PG008` (`exit 1`) using base-commit extraction.
