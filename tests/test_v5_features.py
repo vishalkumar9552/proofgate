@@ -486,11 +486,11 @@ def test_export_dropin_init_auto_detects_python_js_go_wolfi_packages(tmp_path: P
 
     res = init_repo_dropin(target, owner="vishalkumar9552")
     pkgs = res["packages"]
-    for expected in ("git", "python-3.13", "py3-nonexistent-wolfi-pkg-xyz", "py3-pytest", "py3-requests", "nodejs", "npm", "go"):
+    for expected in ("git", "python-3.13", "py3-flask", "py3-pytest", "py3-requests", "nodejs", "npm", "go"):
         assert expected in pkgs
 
     ci_text = (target / ".chainguard" / "ci.yaml").read_text(encoding="utf-8")
-    assert "- py3-nonexistent-wolfi-pkg-xyz" in ci_text
+    assert "- py3-flask" in ci_text
     assert "- nodejs" in ci_text
     assert "- go" in ci_text
     assert (target / ".chainguard" / "proofgate" / "proofgate.py").is_file()
@@ -2173,3 +2173,114 @@ def test_v580_init_repo_dropin_rolls_back_all_files_on_mid_install_failure(tmp_p
     assert not (repo / ".chainguard").exists(), ".chainguard/ should be rolled back"
     assert not (repo / ".proofgate.yaml").exists(), ".proofgate.yaml should not be left behind"
     assert (repo / ".github" / "CODEOWNERS").read_text(encoding="utf-8") == orig_co
+
+
+def test_v590_detect_dependency_plan_and_with_deps_scopes_egress_to_gate2_only(tmp_path: Path) -> None:
+    """v5.9.0: Lockfile-aware dependency provisioning injects npm ci / go mod download into Gate 2 only; Gate 1 stays zero-egress."""
+    import importlib.util
+
+    exp_file = Path(__file__).resolve().parent.parent / "scripts" / "export_dropin.py"
+    spec = importlib.util.spec_from_file_location("export_dropin_v590_mod", exp_file)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    repo = tmp_path / "polyglot-lockfile-repo"
+    repo.mkdir()
+    (repo / "package.json").write_text('{"name":"demo","scripts":{"test":"jest"}}\n', encoding="utf-8")
+    (repo / "package-lock.json").write_text('{"lockfileVersion":3}\n', encoding="utf-8")
+    (repo / "go.mod").write_text("module example.com/demo\ngo 1.22\n", encoding="utf-8")
+    (repo / "go.sum").write_text("example.com/x v1.0.0 h1:abc=\n", encoding="utf-8")
+    (repo / "requirements.txt").write_text("pytest==9.0.0\nrequests==2.32.0\n", encoding="utf-8")
+
+    plan = mod.detect_dependency_plan(repo)
+    assert plan["node_mode"] == "lockfile"
+    assert plan["go_mode"] == "lockfile"
+    assert "py3-requests" in plan["python_wolfi_packages"]
+    assert "npm ci --ignore-scripts --no-audit --no-fund" in plan["gate2_setup_commands"]
+    assert "go mod download" in plan["gate2_setup_commands"]
+    assert "registry.npmjs.org" in plan["gate2_egress_hosts"]
+    assert "proxy.golang.org" in plan["gate2_egress_hosts"]
+
+    res = mod.init_repo_dropin(repo, owner="@maint", profile="enforced", with_deps=True)
+    ci_yaml = Path(res["workflow_file"]).read_text(encoding="utf-8")
+    gate1_part, gate2_part = ci_yaml.split("  proofgate-oracle:", 1)
+    assert "npm ci" not in gate1_part
+    assert "go mod download" not in gate1_part
+    assert "npm ci --ignore-scripts --no-audit --no-fund" in gate2_part
+    assert "go mod download" in gate2_part
+
+
+def test_v590_go_and_js_zero_dep_demo_fixtures_trigger_gate2_plans() -> None:
+    """v5.9.0: Bundled zero-dep Go and JS demo fixtures exist and schedule native Gate 2 adapters."""
+    from oracle import _build_execution_plan
+
+    root = Path(__file__).resolve().parent.parent
+    go_dir = root / "examples" / "go-stdlib-demo"
+    js_dir = root / "examples" / "js-zero-dep-demo"
+    assert (go_dir / "go.mod").is_file() and (go_dir / "calc_test.go").is_file()
+    assert (js_dir / "package.json").is_file() and (js_dir / "calc.test.js").is_file()
+
+    go_plan = _build_execution_plan(go_dir, modified_tests=[], oracle_scope="impacted", modified_prod=["calc.go"])
+    js_plan = _build_execution_plan(js_dir, modified_tests=[], oracle_scope="impacted", modified_prod=["calc.js"])
+    assert any(r[0] in {"go", "go-missing"} for r in go_plan)
+    assert any(r[0] in {"npm test", "npm", "jest", "vitest", "js-missing"} for r in js_plan)
+
+
+def test_v590_impact_cache_hits_on_unchanged_files_and_invalidates_on_edit(tmp_path: Path) -> None:
+    """v5.9.0: Content-addressed JSON impact cache hits on unchanged SHA-256 and invalidates when a test file changes."""
+    from impact_cache import get_or_parse_test_imports
+
+    repo = tmp_path / "cache-repo"
+    (repo / "tests").mkdir(parents=True)
+    t1 = repo / "tests" / "test_a.py"
+    t1.write_text("import alpha\ndef test_a(): assert True\n", encoding="utf-8")
+    cpath = tmp_path / "impact.json"
+
+    imp1, dyn1, stats1 = get_or_parse_test_imports(repo, ["tests/test_a.py"], cache_path=cpath)
+    assert "alpha" in imp1["tests/test_a.py"]
+    assert dyn1 is False
+    assert stats1 == {"hits": 0, "misses": 1}
+
+    imp2, dyn2, stats2 = get_or_parse_test_imports(repo, ["tests/test_a.py"], cache_path=cpath)
+    assert "alpha" in imp2["tests/test_a.py"]
+    assert stats2 == {"hits": 1, "misses": 0}
+
+    t1.write_text("import beta\nimport importlib\ndef test_a(): importlib.import_module('x')\n", encoding="utf-8")
+    imp3, dyn3, stats3 = get_or_parse_test_imports(repo, ["tests/test_a.py"], cache_path=cpath)
+    assert "beta" in imp3["tests/test_a.py"]
+    assert dyn3 is True
+    assert stats3 == {"hits": 0, "misses": 1}
+
+
+def test_v590_impacted_discovery_size_guard_caps_escalation_on_large_suites(tmp_path: Path) -> None:
+    """v5.9.0: Safe escalation size guard caps impacted->full escalation when suite exceeds max_escalation_files."""
+    from oracle import _discover_impacted_python_tests
+
+    repo = tmp_path / "big-suite"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "core.py").write_text("def x(): return 1\n", encoding="utf-8")
+    (repo / "tests" / "test_core.py").write_text("import core\ndef test_c(): assert core.x() == 1\n", encoding="utf-8")
+    for i in range(10):
+        (repo / "tests" / f"test_other_{i:02d}.py").write_text(
+            "import importlib\ndef test_o(): importlib.import_module('math')\n",
+            encoding="utf-8",
+        )
+
+    capped = _discover_impacted_python_tests(
+        repo,
+        modified_tests=["tests/test_core.py"],
+        modified_prod=["core.py"],
+        cache_path=tmp_path / "cap-cache.json",
+        max_escalation_files=5,
+    )
+    assert capped == ["tests/test_core.py"]
+
+    full_esc = _discover_impacted_python_tests(
+        repo,
+        modified_tests=["tests/test_core.py"],
+        modified_prod=["core.py"],
+        cache_path=tmp_path / "cap-cache.json",
+        max_escalation_files=20,
+    )
+    assert len(full_esc) == 11

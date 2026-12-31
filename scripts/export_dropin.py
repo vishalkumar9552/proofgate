@@ -199,6 +199,7 @@ REQUIRED_ENGINE_FILES = (
     "config_guard.py",
     "models.py",
     "git_diff.py",
+    "impact_cache.py",
 )
 
 
@@ -246,11 +247,111 @@ def _install_engine_atomically(src_engine: Path, dest_engine: Path) -> dict[str,
             shutil.rmtree(staging_dir, ignore_errors=True)
 
 
+_WOLFI_PY_MAP: dict[str, str] = {
+    "pytest": "py3-pytest",
+    "requests": "py3-requests",
+    "flask": "py3-flask",
+    "fastapi": "py3-fastapi",
+    "click": "py3-click",
+    "pydantic": "py3-pydantic",
+    "pyyaml": "py3-yaml",
+    "httpx": "py3-httpx",
+    "itsdangerous": "py3-itsdangerous",
+    "markupsafe": "py3-markupsafe",
+    "jinja2": "py3-jinja2",
+}
+
+
+def detect_dependency_plan(repo_root: Path) -> dict[str, object]:
+    """Detect lockfile-aware dependency provisioning steps and minimal Gate 2 egress hosts."""
+    plan: dict[str, object] = {
+        "python_wolfi_packages": [],
+        "node_mode": "none",
+        "go_mode": "none",
+        "gate2_setup_commands": [],
+        "gate2_egress_hosts": [],
+        "warnings": [],
+    }
+    py_pkgs: set[str] = set()
+    setup_cmds: list[str] = []
+    egress_hosts: list[str] = []
+    warnings: list[str] = []
+
+    for req_name in ("requirements.txt", "requirements-dev.txt", "pyproject.toml"):
+        rf = repo_root / req_name
+        if rf.is_file():
+            txt = rf.read_text(encoding="utf-8", errors="replace").lower()
+            for dep_key, wolfi_pkg in _WOLFI_PY_MAP.items():
+                if dep_key in txt:
+                    py_pkgs.add(wolfi_pkg)
+
+    if (repo_root / "package.json").is_file():
+        if (repo_root / "node_modules").is_dir():
+            plan["node_mode"] = "vendored"
+        elif (repo_root / "package-lock.json").is_file() or (repo_root / "npm-shrinkwrap.json").is_file():
+            plan["node_mode"] = "lockfile"
+            setup_cmds.append("npm ci --ignore-scripts --no-audit --no-fund")
+            egress_hosts.append("registry.npmjs.org")
+        else:
+            plan["node_mode"] = "no-lockfile"
+            warnings.append(
+                "package.json found without package-lock.json or committed node_modules/; "
+                "commit package-lock.json (with --with-deps) or vendor node_modules/ for hermetic Gate 2 replay."
+            )
+
+    if (repo_root / "go.mod").is_file():
+        if (repo_root / "vendor").is_dir():
+            plan["go_mode"] = "vendored"
+        elif (repo_root / "go.sum").is_file():
+            plan["go_mode"] = "lockfile"
+            setup_cmds.append("go mod download")
+            egress_hosts.extend(["proxy.golang.org", "sum.golang.org"])
+        else:
+            plan["go_mode"] = "stdlib"
+
+    plan["python_wolfi_packages"] = sorted(py_pkgs)
+    plan["gate2_setup_commands"] = setup_cmds
+    plan["gate2_egress_hosts"] = sorted(set(egress_hosts))
+    plan["warnings"] = warnings
+    return plan
+
+
+def _inject_gate2_dependency_setup(ci_text: str, dep_plan: dict[str, object]) -> str:
+    """Inject lockfile-aware setup commands into Gate 2 (proofgate-oracle) ONLY; Gate 1 stays strictly zero-egress."""
+    cmds = [str(c) for c in (dep_plan.get("gate2_setup_commands") or [])]
+    hosts = [str(h) for h in (dep_plan.get("gate2_egress_hosts") or [])]
+    if not cmds:
+        return ci_text
+    marker = "  proofgate-oracle:"
+    idx = ci_text.find(marker)
+    if idx == -1:
+        return ci_text
+    before = ci_text[:idx]
+    after = ci_text[idx:]
+    comment_line = f"    # ProofGate lockfile-aware Gate 2 dependency provisioning (egress: {', '.join(hosts)})\n"
+    py_anchor = "        raise SystemExit(subprocess.call("
+    py_pos = after.find(py_anchor)
+    if py_pos != -1:
+        py_setup = "".join(f'        subprocess.run({c!r}.split(), check=False);\n' for c in cmds)
+        after = after[:py_pos] + py_setup + after[py_pos:]
+        after = after.replace(marker + "\n", marker + "\n" + comment_line, 1)
+        return before + after
+    set_eu = "        set -eu\n"
+    pos = after.find(set_eu)
+    if pos != -1:
+        setup_block = "        # ProofGate lockfile-aware Gate 2 dependency provisioning (egress: " + ", ".join(hosts) + ")\n"
+        for c in cmds:
+            setup_block += f"        {c}\n"
+        after = after[: pos + len(set_eu)] + setup_block + after[pos + len(set_eu) :]
+    return before + after
+
 def export_single_folder_dropin(
     target_chainguard_dir: Path,
     packages: list[str] | None = None,
     *,
     force: bool = False,
+    dep_plan: dict[str, object] | None = None,
+    with_deps: bool = False,
     _meta: dict[str, str] | None = None,
 ) -> Path:
     src_ci = REPO_ROOT / ".chainguard" / "ci.yaml"
@@ -262,6 +363,8 @@ def export_single_folder_dropin(
     ci_text = src_ci.read_text(encoding="utf-8")
     if packages:
         ci_text = _render_ci_yaml_with_packages(ci_text, packages)
+    if with_deps and dep_plan:
+        ci_text = _inject_gate2_dependency_setup(ci_text, dep_plan)
     wf_path, bak_path, wf_notice = _write_workflow_yaml(target_chainguard_dir, ci_text, force=force)
     if _meta is not None:
         _meta["workflow_file"] = str(wf_path)
@@ -352,11 +455,13 @@ def init_repo_dropin(
     owner: str | None = None,
     profile: str = "rollout",
     force: bool = False,
+    with_deps: bool = False,
 ) -> dict[str, object]:
     """Initialize a target repository transactionally: snapshot touched paths and restore all on failure."""
     import tempfile as _tempfile
 
-    packages = detect_wolfi_packages(target_repo)
+    dep_plan = detect_dependency_plan(target_repo)
+    packages = list(dict.fromkeys(detect_wolfi_packages(target_repo) + list(dep_plan['python_wolfi_packages'])))
     wf_meta: dict[str, str] = {}
     tracked_paths = [
         target_repo / ".chainguard",
@@ -381,6 +486,8 @@ def init_repo_dropin(
             target_repo / ".chainguard",
             packages=packages,
             force=force,
+            dep_plan=dep_plan,
+            with_deps=with_deps,
             _meta=wf_meta,
         )
         codeowners_path = _ensure_codeowners(target_repo, owner) if owner else None
@@ -413,6 +520,8 @@ def init_repo_dropin(
         "profile_conflict": conflict,
         "profile_warning": warning,
         "proofgate_yaml": str(cfg_path),
+        "dependency_plan": dep_plan,
+        "with_deps": with_deps,
     }
 
 

@@ -34,6 +34,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from impact_cache import get_or_parse_test_imports
 from git_diff import ChangedFile
 from models import Finding, GateStatus, OracleResult, RuleCode, Severity
 from parsers import detect_language, is_production_code_file, is_test_file
@@ -501,16 +502,23 @@ def _has_dynamic_import_calls(tree: ast.AST) -> bool:
     return False
 
 
+MAX_IMPACTED_FULL_ESCALATION_FILES = 40
+
+
 def _discover_impacted_python_tests(
     tree_root: Path,
     modified_tests: list[str],
     modified_prod: list[str],
+    *,
+    cache_path: Path | None = None,
+    max_escalation_files: int = MAX_IMPACTED_FULL_ESCALATION_FILES,
 ) -> list[str]:
-    """Select modified Python tests PLUS base Python tests importing modified production modules.
+    """Return modified Python tests plus any untouched base tests importing modified prod modules.
 
-    Conservative fallback: if any base test/conftest uses dynamic imports (`importlib.import_module`,
-    `__import__`) OR if a modified Python production module matches zero direct test imports,
-    escalates to `_discover_all_python_tests(tree_root)` so indirect regressions are not missed.
+    Uses a content-addressed JSON import cache (impact_cache.py) keyed by file SHA-256.
+    Conservative fallback: if any base test/conftest uses dynamic imports or a modified prod module
+    matches zero direct test imports, escalates to all tests up to `max_escalation_files` (capping
+    large suites to avoid blind 90s timeout blowups while keeping actual timeouts fail-closed).
     """
     selected: list[str] = [t for t in modified_tests if detect_language(t) == "python"]
     seen = set(selected)
@@ -540,27 +548,12 @@ def _discover_impacted_python_tests(
         return selected
 
     matched_prod_files: set[str] = set()
-    dynamic_detected = False
+    imports_by_rel, dynamic_detected, _stats = get_or_parse_test_imports(
+        tree_root, all_py_tests, cache_path=cache_path
+    )
 
     for rel in all_py_tests:
-        fpath = tree_root / rel
-        try:
-            tree = ast.parse(fpath.read_text(encoding="utf-8", errors="replace"), filename=str(fpath))
-        except SyntaxError:
-            continue
-        if _has_dynamic_import_calls(tree):
-            dynamic_detected = True
-        imported: set[str] = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    imported.add(alias.name)
-                    imported.add(alias.name.split(".")[0])
-            elif isinstance(node, ast.ImportFrom):
-                if node.module:
-                    imported.add(node.module)
-                    imported.add(node.module.split(".")[0])
-                    imported.add(node.module.split(".")[-1])
+        imported = imports_by_rel.get(rel, set())
         for prod_posix, keys in prod_mod_groups.items():
             if imported & keys:
                 matched_prod_files.add(prod_posix)
@@ -568,23 +561,24 @@ def _discover_impacted_python_tests(
                     selected.append(rel)
                     seen.add(rel)
 
-    # Check conftest.py files for dynamic plugin/module loading as well
     if not dynamic_detected:
-        for cf in tree_root.rglob("conftest.py"):
-            try:
-                cf_tree = ast.parse(cf.read_text(encoding="utf-8", errors="replace"), filename=str(cf))
-                if _has_dynamic_import_calls(cf_tree):
-                    dynamic_detected = True
-                    break
-            except (SyntaxError, OSError):
-                continue
+        conftest_rels = [
+            cf.relative_to(tree_root).as_posix()
+            for cf in tree_root.rglob("conftest.py")
+            if not any(part in {".git", ".venv", "venv", "node_modules", "examples"} for part in cf.relative_to(tree_root).parts)
+        ]
+        if conftest_rels:
+            _, cf_dyn, _ = get_or_parse_test_imports(tree_root, conftest_rels, cache_path=cache_path)
+            if cf_dyn:
+                dynamic_detected = True
 
     unmatched_prod = set(prod_mod_groups.keys()) - matched_prod_files
     if dynamic_detected or unmatched_prod:
-        return all_py_tests
+        if len(all_py_tests) <= max_escalation_files:
+            return all_py_tests
+        return selected if selected else all_py_tests[:max_escalation_files]
 
     return selected
-
 
 def _discover_all_python_tests(tree_root: Path) -> list[str]:
     """Discover all Python test files in a tree for `oracle_scope: full` replay."""

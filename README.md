@@ -2,7 +2,7 @@
 
 **Built for [Checkmate: The AI Security Hackathon](https://www.wemakedevs.org/hackathons/checkmate) (WeMakeDevs × Chainguard, Track 02 — *The Rook: Keep Your Agent in Check* + Firedrill Side Track).**
 
-Coding agents routinely "make CI green" by weakening assertions, deleting or skipping tests, monkeypatching test runners, or editing CI/agent configs instead of fixing broken production code. **ProofGate (v5.8.0)** is a deterministic, zero-API-key, zero-`pip`-dependency **Chainguard Check** written in pure Python 3.13 stdlib that proves whether a PR actually hid a behavioral regression—using **isolated `git worktree` two-tree Base-Oracle Replay**, a **`close_fds=True` `python3 -P` supervisor (zero inherited reporting FDs and zero signing keys in the child process)**, **full canonical base-test inventories**, and **3-level replay scope (`targeted | impacted | full`)**—and returns a secret-redacted **JSON Agent Repair Contract** (with ready-to-apply `restore_test_diff` and `changed_prod_hunks`) plus **SARIF 2.1.0** output.
+Coding agents routinely "make CI green" by weakening assertions, deleting or skipping tests, monkeypatching test runners, or editing CI/agent configs instead of fixing broken production code. **ProofGate (v5.9.0)** is a deterministic, zero-API-key, zero-`pip`-dependency **Chainguard Check** written in pure Python 3.13 stdlib that proves whether a PR actually hid a behavioral regression—using **isolated `git worktree` two-tree Base-Oracle Replay**, a **`close_fds=True` `python3 -P` supervisor (zero inherited reporting FDs and zero signing keys in the child process)**, **full canonical base-test inventories**, and **3-level replay scope (`targeted | impacted | full`)**—and returns a secret-redacted **JSON Agent Repair Contract** (with ready-to-apply `restore_test_diff` and `changed_prod_hunks`) plus **SARIF 2.1.0** output.
 
 ---
 
@@ -67,7 +67,7 @@ python3 benchmarks/reproduce_all.py --out-dir artifacts/evidence-bundle
    - Uses **non-overlapping detached `git worktree` roots** (`base_tree` is torn down completely before `head_tree` is created in a separate `0700` temp root, so malicious head code cannot access or poison `../base`; suspected regressions re-materialize a fresh **SHA-256-verified** `base_confirm` tree from `$CHAINGUARD_BASE_REVISION`).
    - **3-Level Replay Scope (`oracle_scope: targeted | impacted | full`):**
      - `targeted`: Replays modified base test files only for fastest microVM turnaround (untouched test files are not executed).
-     - `impacted` *(default in `--profile enforced`)*: Parses Python `import` / `from ... import` AST graphs across all base test files and replays modified base tests **plus** every untouched base test importing any modified production module—and **conservatively escalates to `full`** if any base test/`conftest.py` uses dynamic imports (`importlib.import_module` / `__import__`) or if a modified Python production module matches zero direct test imports.
+     - `impacted` *(default in `--profile enforced`)*: Parses Python `import` / `from ... import` AST graphs across all base test files (accelerated by a content-addressed SHA-256 JSON cache in `.proofgate/impact_cache.py`) and replays modified base tests **plus** every untouched base test importing any modified production module—conservatively escalating to `full` on dynamic imports (`importlib.import_module` / `__import__`) or zero direct import matches, with a safe `MAX_IMPACTED_FULL_ESCALATION_FILES = 40` cap so large suites avoid blind 90s timeout blowups while actual timeouts remain fail-closed.
      - `full`: Discovers and replays the entire base Python test suite.
      - *Polyglot scope note:* `impacted` and `full` AST discovery apply to **Python**; Go (`go test -json ./...`) and JS/TS (`npm test`) run their native package/suite commands whenever Go or JS/TS test **or production** files change.
    - **Mixed-Language Execution Plan (`_build_execution_plan`):** Builds the affected language set from **both** modified test files and modified production files. In mixed-language PRs—including PRs that modify Go or JS/TS production code without touching any Go/JS test file—ProofGate schedules every affected language adapter and emits explicit `pytest-missing`, `go-missing`, `js-missing`, `go-no-tests`, or `js-no-tests` `INCONCLUSIVE` results with actionable Wolfi package hints (failing closed under `fail_on_inconclusive: true`).
@@ -100,9 +100,14 @@ python3 scripts/export_dropin.py --init /path/to/your-repo --codeowner @your-han
 # Developer-friendly rollout (non-blocking INCONCLUSIVE while onboarding)
 python3 scripts/export_dropin.py --init /path/to/your-repo --owner @your-handle --profile rollout
 
+# Lockfile-aware dependency provisioning (maps Python deps to Wolfi py3-* and injects npm ci / go mod download into Gate 2 ONLY; Gate 1 stays zero-egress)
+python3 scripts/export_dropin.py --init /path/to/your-repo --codeowner @your-handle --profile enforced --with-deps
+
 # Switching an existing .proofgate.yaml to a different profile requires --force (never silently retains an insecure profile)
 python3 scripts/export_dropin.py --init /path/to/your-repo --codeowner @your-handle --profile enforced --force
 ```
+
+Zero-dependency polyglot fixtures are bundled under `examples/go-stdlib-demo/` (`go test -json ./...`) and `examples/js-zero-dep-demo/` (`node --test`).
 
 Audit local trust-boundary controls (clearly separating verified **LOCAL CONFIGURATION** checks from **[NOT VERIFIED] GITHUB ENFORCEMENT** rulesets):
 
@@ -187,7 +192,7 @@ ProofGate does **not** claim cryptographic attestation of in-process Python test
 
 ## Verified Local & Live Evidence
 
-- **Unit & Adversarial Suite:** `pytest tests/ -v` — **118 passed** (including v5.7 zero-file stdin collector / no-`_report_path`/no-mutable-`_records` frame test, non-overlapping `base_tree` teardown + SHA-256 `base_confirm` isolation test, `SAFE_ENV` secret-stripping test, explicit `X/Y` coverage disclosure test, unmistakable rollout banner test, and atomic transactional engine-install rollback test, plus all v5.6–v5.2 adversarial tests).
+- **Unit & Adversarial Suite:** `pytest tests/ -v` — **122 passed** (including v5.7 zero-file stdin collector / no-`_report_path`/no-mutable-`_records` frame test, non-overlapping `base_tree` teardown + SHA-256 `base_confirm` isolation test, `SAFE_ENV` secret-stripping test, explicit `X/Y` coverage disclosure test, unmistakable rollout banner test, and atomic transactional engine-install rollback test, plus all v5.6–v5.2 adversarial tests).
 - **Gate 2 Wall-Clock Latency (`python3 benchmarks/bench_gate2_latency.py`):**
   - **Self-hosted suite:** `targeted` **1.61s**, `impacted` **1.66s**, `full` **91.36s** (fail-closed 90s cap) on Linux; `targeted` **2.84s**, `impacted` **2.67s**, `full` **91.21s** on Windows.
   - **External OSS repositories (measured live on Windows Python 3.13.5 via `--repo <owner/repo> --markdown`):**
