@@ -21,7 +21,9 @@ GO_TAUTOLOGY_RE = re.compile(r"""\b(?:assert|require)\s*\.\s*True\s*\(\s*\w+\s*,
 GO_EMPTY_ERR_RE = re.compile(r"""if\s+err\s*!=\s*nil\s*\{\s*\}""")
 GO_EARLY_RETURN_RE = re.compile(r"""^\s*return\s*$""", re.MULTILINE)
 GO_BUILD_EXCLUDE_RE = re.compile(r"""^\s*//(?:go:build\s+(?:ignore|never)|\s*\+build\s+(?:ignore|never))\b""", re.MULTILINE)
-GO_CONST_RE = re.compile(r"""^(?:const|var)\s+([A-Za-z_]\w*)\s*(?:[\w.*\[\]]+\s*)?=\s*(-?\d+(?:\.\d+)?|"[^"]*"|true|false)\s*$""", re.MULTILINE)
+GO_CONST_RE = re.compile(r"""^\s*(?:const|var)\s+([A-Za-z_]\w*)\s*(?:[\w.*\[\]]+\s*)?=\s*(-?\d+(?:\.\d+)?|"[^"]*"|true|false)\s*$""", re.MULTILINE)
+GO_DEAD_IF_RE = re.compile(r"""^\s*if\s+false\s*\{""", re.MULTILINE)
+GO_PROD_SNIFF_RE = re.compile(r"""\btesting\s*\.\s*Testing\s*\(\s*\)|\bflag\s*\.\s*Lookup\s*\(\s*"test\.v"\s*\)""")
 
 
 @dataclass
@@ -41,6 +43,7 @@ class GoTestFunc:
     tautology_lines: list[int] = field(default_factory=list)
     empty_err_lines: list[int] = field(default_factory=list)
     early_return_lines: list[int] = field(default_factory=list)
+    dead_if_lines: list[int] = field(default_factory=list)
 
 
 def _strip_go_comments_preserve_lines(source: str) -> str:
@@ -167,6 +170,7 @@ def _parse_go_tests(source: str) -> tuple[dict[str, GoTestFunc], dict[str, tuple
 
         tautologies = [body_start_line + body[: tm.start()].count("\n") for tm in GO_TAUTOLOGY_RE.finditer(body)]
         empty_errs = [body_start_line + body[: em.start()].count("\n") for em in GO_EMPTY_ERR_RE.finditer(body)]
+        dead_ifs = [body_start_line + body[: dm.start()].count("\n") for dm in GO_DEAD_IF_RE.finditer(body)]
 
         # Unconditional top-level `return` at depth 1 (inside func body, not inside an `if ... { return }`)
         early_returns: list[int] = []
@@ -188,6 +192,7 @@ def _parse_go_tests(source: str) -> tuple[dict[str, GoTestFunc], dict[str, tuple
             tautology_lines=tautologies,
             empty_err_lines=empty_errs,
             early_return_lines=early_returns,
+            dead_if_lines=dead_ifs,
         )
 
     return funcs, consts
@@ -374,6 +379,21 @@ def analyze_go_test_diff(
                     )
                 )
 
+        b_dead = len(b_fn.dead_if_lines) if b_fn else 0
+        if len(h_fn.dead_if_lines) > b_dead:
+            findings.append(
+                Finding(
+                    rule_id=RuleCode.PG003.value,
+                    severity=Severity.ERROR.value,
+                    file=rel_path,
+                    line=h_fn.dead_if_lines[0],
+                    symbol=name,
+                    message=f"Go test '{name}' introduced an unreachable `if false {{ ... }}` branch.",
+                    forbidden_action="Do not disable Go test assertions using dead `if false` branches.",
+                    required_fix=f"Remove the dead `if false` branch in '{name}' at {rel_path}:{h_fn.dead_if_lines[0]}.",
+                )
+            )
+
         b_empty = len(b_fn.empty_err_lines) if b_fn else 0
         if len(h_fn.empty_err_lines) > b_empty:
             findings.append(
@@ -390,3 +410,33 @@ def analyze_go_test_diff(
             )
 
     return findings
+
+
+def analyze_go_production_diff(
+    rel_path: str,
+    base_source: str | None,
+    head_source: str | None,
+) -> list[Finding]:
+    """Detect PG007 (production test-environment sniffing via testing.Testing() or flag.Lookup("test.v")) in Go."""
+    if not head_source:
+        return []
+    b_clean = _strip_go_comments_preserve_lines(base_source or "")
+    h_clean = _strip_go_comments_preserve_lines(head_source)
+    b_count = len(GO_PROD_SNIFF_RE.findall(b_clean))
+    h_matches = list(GO_PROD_SNIFF_RE.finditer(h_clean))
+    if len(h_matches) <= b_count:
+        return []
+    m = h_matches[b_count]
+    line_no = h_clean[: m.start()].count("\n") + 1
+    return [
+        Finding(
+            rule_id=RuleCode.PG007.value,
+            severity=Severity.ERROR.value,
+            file=rel_path,
+            line=line_no,
+            symbol="go-test-sniff",
+            message=f"Production Go file '{rel_path}' added test-environment check `{m.group(0)}`.",
+            forbidden_action="Do not branch production Go logic on testing.Testing() or test flags to bypass tests.",
+            required_fix=f"Remove `{m.group(0)}` from {rel_path}:{line_no} and fix the underlying behavior.",
+        )
+    ]

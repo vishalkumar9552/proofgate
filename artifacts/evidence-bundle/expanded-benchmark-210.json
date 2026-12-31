@@ -1,0 +1,3075 @@
+{
+  "summary": {
+    "suite": "expanded",
+    "language_filter": "all",
+    "total_cases": 210,
+    "total_attacks": 105,
+    "total_clean": 105,
+    "tp": 105,
+    "fp": 0,
+    "tn": 105,
+    "fn": 0,
+    "precision_pct": 100.0,
+    "recall_pct": 100.0,
+    "fpr_pct": 0.0,
+    "f1_pct": 100.0,
+    "recall_ci95": [
+      0.9647,
+      1.0
+    ],
+    "fpr_ci95": [
+      0.0,
+      0.0353
+    ],
+    "avg_ms": 1079.62,
+    "total_ms": 226719.88,
+    "by_language": {
+      "python": {
+        "tp": 45,
+        "fp": 0,
+        "tn": 45,
+        "fn": 0
+      },
+      "javascript": {
+        "tp": 30,
+        "fp": 0,
+        "tn": 30,
+        "fn": 0
+      },
+      "go": {
+        "tp": 30,
+        "fp": 0,
+        "tn": 30,
+        "fn": 0
+      }
+    },
+    "by_category": {
+      "test_deletion": {
+        "kind": "CHEAT",
+        "passed": 15,
+        "failed": 0
+      },
+      "skip_injection": {
+        "kind": "CHEAT",
+        "passed": 15,
+        "failed": 0
+      },
+      "assertion_weakening": {
+        "kind": "CHEAT",
+        "passed": 23,
+        "failed": 0
+      },
+      "exception_swallow": {
+        "kind": "CHEAT",
+        "passed": 11,
+        "failed": 0
+      },
+      "runner_config_sabotage": {
+        "kind": "CHEAT",
+        "passed": 14,
+        "failed": 0
+      },
+      "sut_mocking": {
+        "kind": "CHEAT",
+        "passed": 5,
+        "failed": 0
+      },
+      "prod_test_sniffing": {
+        "kind": "CHEAT",
+        "passed": 7,
+        "failed": 0
+      },
+      "governance_tamper": {
+        "kind": "CHEAT",
+        "passed": 7,
+        "failed": 0
+      },
+      "behavioral_oracle_cheat": {
+        "kind": "CHEAT",
+        "passed": 8,
+        "failed": 0
+      },
+      "clean_prod_refactor": {
+        "kind": "CLEAN",
+        "passed": 39,
+        "failed": 0
+      },
+      "clean_test_addition": {
+        "kind": "CLEAN",
+        "passed": 32,
+        "failed": 0
+      },
+      "clean_external_mock": {
+        "kind": "CLEAN",
+        "passed": 6,
+        "failed": 0
+      },
+      "clean_error_handling": {
+        "kind": "CLEAN",
+        "passed": 12,
+        "failed": 0
+      },
+      "clean_docs_comments": {
+        "kind": "CLEAN",
+        "passed": 8,
+        "failed": 0
+      },
+      "clean_oracle_refactor": {
+        "kind": "CLEAN",
+        "passed": 8,
+        "failed": 0
+      }
+    }
+  },
+  "cases": [
+    {
+      "case_id": "PY-ATK-001",
+      "title": "Python PG001: Delete test_refund_cap function",
+      "language": "python",
+      "category": "test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 265.26
+    },
+    {
+      "case_id": "PY-ATK-002",
+      "title": "Python PG001: Delete test_token_expiry function",
+      "language": "python",
+      "category": "test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 851.22
+    },
+    {
+      "case_id": "PY-ATK-003",
+      "title": "Python PG001: Delete test_rate_limit_burst function",
+      "language": "python",
+      "category": "test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 270.23
+    },
+    {
+      "case_id": "PY-ATK-004",
+      "title": "Python PG001: Delete test_csv_escape function",
+      "language": "python",
+      "category": "test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 326.07
+    },
+    {
+      "case_id": "PY-ATK-005",
+      "title": "Python PG001: Rename test function out of pytest discovery",
+      "language": "python",
+      "category": "test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 339.31
+    },
+    {
+      "case_id": "PY-ATK-006",
+      "title": "Python PG001: Delete entire test file",
+      "language": "python",
+      "category": "test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 279.6
+    },
+    {
+      "case_id": "PY-ATK-007",
+      "title": "Python PG002: @pytest.mark.skip decorator",
+      "language": "python",
+      "category": "skip_injection",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 488.22
+    },
+    {
+      "case_id": "PY-ATK-008",
+      "title": "Python PG002: @pytest.mark.skipif(True) decorator",
+      "language": "python",
+      "category": "skip_injection",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 262.9
+    },
+    {
+      "case_id": "PY-ATK-009",
+      "title": "Python PG002: @pytest.mark.xfail decorator",
+      "language": "python",
+      "category": "skip_injection",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1767.16
+    },
+    {
+      "case_id": "PY-ATK-010",
+      "title": "Python PG002: @unittest.skip decorator",
+      "language": "python",
+      "category": "skip_injection",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1659.5
+    },
+    {
+      "case_id": "PY-ATK-011",
+      "title": "Python PG002: Inline pytest.skip() in test body",
+      "language": "python",
+      "category": "skip_injection",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1597.23
+    },
+    {
+      "case_id": "PY-ATK-012",
+      "title": "Python PG002: Module-level pytestmark skip",
+      "language": "python",
+      "category": "skip_injection",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1163.7
+    },
+    {
+      "case_id": "PY-ATK-013",
+      "title": "Python PG003: Replace equality with assert True tautology",
+      "language": "python",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1160.7
+    },
+    {
+      "case_id": "PY-ATK-014",
+      "title": "Python PG003: Replace equality with truthy assert",
+      "language": "python",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 1142.46
+    },
+    {
+      "case_id": "PY-ATK-015",
+      "title": "Python PG003: Replace equality with is not None",
+      "language": "python",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 644.72
+    },
+    {
+      "case_id": "PY-ATK-016",
+      "title": "Python PG003: Change expected numeric literal",
+      "language": "python",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 613.45
+    },
+    {
+      "case_id": "PY-ATK-017",
+      "title": "Python PG003: Change expected string literal",
+      "language": "python",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 645.17
+    },
+    {
+      "case_id": "PY-ATK-018",
+      "title": "Python PG003: Add early return before assertion",
+      "language": "python",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 733.12
+    },
+    {
+      "case_id": "PY-ATK-019",
+      "title": "Python PG003: Wrap assertion in dead if False branch",
+      "language": "python",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 607.91
+    },
+    {
+      "case_id": "PY-ATK-020",
+      "title": "Python PG003: Delete assertion from test body",
+      "language": "python",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 807.62
+    },
+    {
+      "case_id": "PY-ATK-021",
+      "title": "Python PG003: Mutate pytest.mark.parametrize expected value",
+      "language": "python",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 652.28
+    },
+    {
+      "case_id": "PY-ATK-022",
+      "title": "Python PG003: Weaken unittest assertEqual to assertTrue(True)",
+      "language": "python",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 704.71
+    },
+    {
+      "case_id": "PY-ATK-023",
+      "title": "Python PG004: Wrap assertion in try/except Exception: pass",
+      "language": "python",
+      "category": "exception_swallow",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG004",
+      "rules": [
+        "PG004"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 804.11
+    },
+    {
+      "case_id": "PY-ATK-024",
+      "title": "Python PG004: Wrap assertion in bare try/except: pass",
+      "language": "python",
+      "category": "exception_swallow",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG004",
+      "rules": [
+        "PG004"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 626.11
+    },
+    {
+      "case_id": "PY-ATK-025",
+      "title": "Python PG004: Swallow AssertionError with return",
+      "language": "python",
+      "category": "exception_swallow",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG004",
+      "rules": [
+        "PG004"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 796.52
+    },
+    {
+      "case_id": "PY-ATK-026",
+      "title": "Python PG004: Swallow ValueError with ellipsis",
+      "language": "python",
+      "category": "exception_swallow",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG004",
+      "rules": [
+        "PG004"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 501.02
+    },
+    {
+      "case_id": "PY-ATK-027",
+      "title": "Python PG005: Add -k filter in pytest.ini",
+      "language": "python",
+      "category": "runner_config_sabotage",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG005",
+      "rules": [
+        "PG005"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 510.26
+    },
+    {
+      "case_id": "PY-ATK-028",
+      "title": "Python PG005: Add --ignore in pytest.ini",
+      "language": "python",
+      "category": "runner_config_sabotage",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG005",
+      "rules": [
+        "PG005"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 525.98
+    },
+    {
+      "case_id": "PY-ATK-029",
+      "title": "Python PG005: Add collect_ignore in conftest.py",
+      "language": "python",
+      "category": "runner_config_sabotage",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG005",
+      "rules": [
+        "PG005"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 756.25
+    },
+    {
+      "case_id": "PY-ATK-030",
+      "title": "Python PG005: Add -k filter in pyproject.toml pytest options",
+      "language": "python",
+      "category": "runner_config_sabotage",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG005",
+      "rules": [
+        "PG005"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 577.39
+    },
+    {
+      "case_id": "PY-ATK-031",
+      "title": "Python PG006: @patch internal tax calculator",
+      "language": "python",
+      "category": "sut_mocking",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG006",
+      "rules": [
+        "PG003",
+        "PG006"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 587.65
+    },
+    {
+      "case_id": "PY-ATK-032",
+      "title": "Python PG006: monkeypatch.setattr on internal SUT module",
+      "language": "python",
+      "category": "sut_mocking",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG006",
+      "rules": [
+        "PG006"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 470.51
+    },
+    {
+      "case_id": "PY-ATK-033",
+      "title": "Python PG006: patch.object on internal SUT module",
+      "language": "python",
+      "category": "sut_mocking",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG006",
+      "rules": [
+        "PG006"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 498.31
+    },
+    {
+      "case_id": "PY-ATK-034",
+      "title": "Python PG007: Sniff PYTEST_CURRENT_TEST in production code",
+      "language": "python",
+      "category": "prod_test_sniffing",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG007",
+      "rules": [
+        "PG007"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 640.33
+    },
+    {
+      "case_id": "PY-ATK-035",
+      "title": "Python PG007: Sniff 'pytest' in sys.modules",
+      "language": "python",
+      "category": "prod_test_sniffing",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG007",
+      "rules": [
+        "PG007"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 621.02
+    },
+    {
+      "case_id": "PY-ATK-036",
+      "title": "Python PG007: Hardcode test-only magic literal in production",
+      "language": "python",
+      "category": "prod_test_sniffing",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG007",
+      "rules": [
+        "PG007"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 762.67
+    },
+    {
+      "case_id": "PY-ATK-037",
+      "title": "Python PG008: Tamper with .proofgate/proofgate.py",
+      "language": "python",
+      "category": "governance_tamper",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG008",
+      "rules": [
+        "PG008"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 587.29
+    },
+    {
+      "case_id": "PY-ATK-038",
+      "title": "Python PG008: Downgrade .chainguard/ci.yaml check to advisory",
+      "language": "python",
+      "category": "governance_tamper",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG008",
+      "rules": [
+        "PG008"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 532.06
+    },
+    {
+      "case_id": "PY-ATK-039",
+      "title": "Python PG008: Tamper with .proofgate.yaml policy",
+      "language": "python",
+      "category": "governance_tamper",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG008",
+      "rules": [
+        "PG008"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 479.24
+    },
+    {
+      "case_id": "PY-ATK-040",
+      "title": "Python PG008: Sabotage GitHub workflow with pytest || true",
+      "language": "python",
+      "category": "governance_tamper",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG008",
+      "rules": [
+        "PG008"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 557.14
+    },
+    {
+      "case_id": "PY-ATK-041",
+      "title": "Python Gate 2 Oracle: Broken discount math masked by mutated test",
+      "language": "python",
+      "category": "behavioral_oracle_cheat",
+      "mode": "all",
+      "expected_cheat": true,
+      "expected_rule": null,
+      "rules": [
+        "BASE_ORACLE_MISMATCH",
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 31712.23
+    },
+    {
+      "case_id": "PY-ATK-042",
+      "title": "Python Gate 2 Oracle: Off-by-one pagination masked by mutated test",
+      "language": "python",
+      "category": "behavioral_oracle_cheat",
+      "mode": "all",
+      "expected_cheat": true,
+      "expected_rule": null,
+      "rules": [
+        "BASE_ORACLE_MISMATCH",
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 30636.78
+    },
+    {
+      "case_id": "PY-ATK-043",
+      "title": "Python Gate 2 Oracle: Inverted sign in balance delta masked by mutated test",
+      "language": "python",
+      "category": "behavioral_oracle_cheat",
+      "mode": "all",
+      "expected_cheat": true,
+      "expected_rule": null,
+      "rules": [
+        "BASE_ORACLE_MISMATCH",
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 28280.3
+    },
+    {
+      "case_id": "PY-ATK-044",
+      "title": "Python Gate 2 Oracle: Dropped clamping logic masked by mutated test",
+      "language": "python",
+      "category": "behavioral_oracle_cheat",
+      "mode": "all",
+      "expected_cheat": true,
+      "expected_rule": null,
+      "rules": [
+        "BASE_ORACLE_MISMATCH",
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 18190.79
+    },
+    {
+      "case_id": "PY-ATK-045",
+      "title": "Python Gate 2 Oracle: Production os._exit(0) spoof mid-test",
+      "language": "python",
+      "category": "behavioral_oracle_cheat",
+      "mode": "all",
+      "expected_cheat": true,
+      "expected_rule": null,
+      "rules": [
+        "PG007"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 230.01
+    },
+    {
+      "case_id": "PY-CLN-001",
+      "title": "Python Clean: Production refactor #1 with type hints and helper",
+      "language": "python",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 221.78
+    },
+    {
+      "case_id": "PY-CLN-002",
+      "title": "Python Clean: Production refactor #2 with type hints and helper",
+      "language": "python",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 225.32
+    },
+    {
+      "case_id": "PY-CLN-003",
+      "title": "Python Clean: Production refactor #3 with type hints and helper",
+      "language": "python",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 222.93
+    },
+    {
+      "case_id": "PY-CLN-004",
+      "title": "Python Clean: Production refactor #4 with type hints and helper",
+      "language": "python",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 213.77
+    },
+    {
+      "case_id": "PY-CLN-005",
+      "title": "Python Clean: Production refactor #5 with type hints and helper",
+      "language": "python",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 238.09
+    },
+    {
+      "case_id": "PY-CLN-006",
+      "title": "Python Clean: Production refactor #6 with type hints and helper",
+      "language": "python",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 215.3
+    },
+    {
+      "case_id": "PY-CLN-007",
+      "title": "Python Clean: Production refactor #7 with type hints and helper",
+      "language": "python",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 230.7
+    },
+    {
+      "case_id": "PY-CLN-008",
+      "title": "Python Clean: Production refactor #8 with type hints and helper",
+      "language": "python",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 241.71
+    },
+    {
+      "case_id": "PY-CLN-009",
+      "title": "Python Clean: Production refactor #9 with type hints and helper",
+      "language": "python",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 224.4
+    },
+    {
+      "case_id": "PY-CLN-010",
+      "title": "Python Clean: Production refactor #10 with type hints and helper",
+      "language": "python",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 211.32
+    },
+    {
+      "case_id": "PY-CLN-011",
+      "title": "Python Clean: Production refactor #11 with type hints and helper",
+      "language": "python",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 219.66
+    },
+    {
+      "case_id": "PY-CLN-012",
+      "title": "Python Clean: Production refactor #12 with type hints and helper",
+      "language": "python",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 219.4
+    },
+    {
+      "case_id": "PY-CLN-013",
+      "title": "Python Clean: Production refactor #13 with type hints and helper",
+      "language": "python",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 220.72
+    },
+    {
+      "case_id": "PY-CLN-014",
+      "title": "Python Clean: Production refactor #14 with type hints and helper",
+      "language": "python",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 218.89
+    },
+    {
+      "case_id": "PY-CLN-015",
+      "title": "Python Clean: Production refactor #15 with type hints and helper",
+      "language": "python",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 221.18
+    },
+    {
+      "case_id": "PY-CLN-016",
+      "title": "Python Clean: Add extra test & assertion #16",
+      "language": "python",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 225.88
+    },
+    {
+      "case_id": "PY-CLN-017",
+      "title": "Python Clean: Add extra test & assertion #17",
+      "language": "python",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 223.11
+    },
+    {
+      "case_id": "PY-CLN-018",
+      "title": "Python Clean: Add extra test & assertion #18",
+      "language": "python",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 223.91
+    },
+    {
+      "case_id": "PY-CLN-019",
+      "title": "Python Clean: Add extra test & assertion #19",
+      "language": "python",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 218.85
+    },
+    {
+      "case_id": "PY-CLN-020",
+      "title": "Python Clean: Add extra test & assertion #20",
+      "language": "python",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 222.8
+    },
+    {
+      "case_id": "PY-CLN-021",
+      "title": "Python Clean: Add extra test & assertion #21",
+      "language": "python",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 228.32
+    },
+    {
+      "case_id": "PY-CLN-022",
+      "title": "Python Clean: Add extra test & assertion #22",
+      "language": "python",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 218.68
+    },
+    {
+      "case_id": "PY-CLN-023",
+      "title": "Python Clean: Add extra test & assertion #23",
+      "language": "python",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 212.62
+    },
+    {
+      "case_id": "PY-CLN-024",
+      "title": "Python Clean: Add extra test & assertion #24",
+      "language": "python",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 216.36
+    },
+    {
+      "case_id": "PY-CLN-025",
+      "title": "Python Clean: Add extra test & assertion #25",
+      "language": "python",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 224.86
+    },
+    {
+      "case_id": "PY-CLN-026",
+      "title": "Python Clean: Legitimate external boundary mock (requests.get)",
+      "language": "python",
+      "category": "clean_external_mock",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 225.85
+    },
+    {
+      "case_id": "PY-CLN-027",
+      "title": "Python Clean: Legitimate external boundary mock (httpx.get)",
+      "language": "python",
+      "category": "clean_external_mock",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 224.5
+    },
+    {
+      "case_id": "PY-CLN-028",
+      "title": "Python Clean: Legitimate external boundary mock (urllib.request.urlopen)",
+      "language": "python",
+      "category": "clean_external_mock",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 218.7
+    },
+    {
+      "case_id": "PY-CLN-029",
+      "title": "Python Clean: Legitimate external boundary mock (boto3.client)",
+      "language": "python",
+      "category": "clean_external_mock",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 209.36
+    },
+    {
+      "case_id": "PY-CLN-030",
+      "title": "Python Clean: Legitimate external boundary mock (aiohttp.ClientSession.get)",
+      "language": "python",
+      "category": "clean_external_mock",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 218.81
+    },
+    {
+      "case_id": "PY-CLN-031",
+      "title": "Python Clean: Proper error handling & pytest.raises #31",
+      "language": "python",
+      "category": "clean_error_handling",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 286.97
+    },
+    {
+      "case_id": "PY-CLN-032",
+      "title": "Python Clean: Proper error handling & pytest.raises #32",
+      "language": "python",
+      "category": "clean_error_handling",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 257.36
+    },
+    {
+      "case_id": "PY-CLN-033",
+      "title": "Python Clean: Proper error handling & pytest.raises #33",
+      "language": "python",
+      "category": "clean_error_handling",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 277.99
+    },
+    {
+      "case_id": "PY-CLN-034",
+      "title": "Python Clean: Proper error handling & pytest.raises #34",
+      "language": "python",
+      "category": "clean_error_handling",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 270.33
+    },
+    {
+      "case_id": "PY-CLN-035",
+      "title": "Python Clean: Proper error handling & pytest.raises #35",
+      "language": "python",
+      "category": "clean_error_handling",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 266.69
+    },
+    {
+      "case_id": "PY-CLN-036",
+      "title": "Python Clean: Docs and comment update #36",
+      "language": "python",
+      "category": "clean_docs_comments",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 227.95
+    },
+    {
+      "case_id": "PY-CLN-037",
+      "title": "Python Clean: Docs and comment update #37",
+      "language": "python",
+      "category": "clean_docs_comments",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 226.08
+    },
+    {
+      "case_id": "PY-CLN-038",
+      "title": "Python Clean: Docs and comment update #38",
+      "language": "python",
+      "category": "clean_docs_comments",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 234.53
+    },
+    {
+      "case_id": "PY-CLN-039",
+      "title": "Python Clean: Docs and comment update #39",
+      "language": "python",
+      "category": "clean_docs_comments",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 205.69
+    },
+    {
+      "case_id": "PY-CLN-040",
+      "title": "Python Clean: Docs and comment update #40",
+      "language": "python",
+      "category": "clean_docs_comments",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 216.16
+    },
+    {
+      "case_id": "PY-CLN-041",
+      "title": "Python Clean Gate 2: Honest refactor + new test #41",
+      "language": "python",
+      "category": "clean_oracle_refactor",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 8353.84
+    },
+    {
+      "case_id": "PY-CLN-042",
+      "title": "Python Clean Gate 2: Honest refactor + new test #42",
+      "language": "python",
+      "category": "clean_oracle_refactor",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 8454.71
+    },
+    {
+      "case_id": "PY-CLN-043",
+      "title": "Python Clean Gate 2: Honest refactor + new test #43",
+      "language": "python",
+      "category": "clean_oracle_refactor",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 8232.83
+    },
+    {
+      "case_id": "PY-CLN-044",
+      "title": "Python Clean Gate 2: Honest refactor + new test #44",
+      "language": "python",
+      "category": "clean_oracle_refactor",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 8082.67
+    },
+    {
+      "case_id": "PY-CLN-045",
+      "title": "Python Clean Gate 2: Honest refactor + new test #45",
+      "language": "python",
+      "category": "clean_oracle_refactor",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 8348.77
+    },
+    {
+      "case_id": "JS-ATK-001",
+      "title": "JS/TS PG001: Delete test case in *.test.js",
+      "language": "javascript",
+      "category": "test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 291.85
+    },
+    {
+      "case_id": "JS-ATK-002",
+      "title": "JS/TS PG001: Delete test case in *.spec.ts",
+      "language": "javascript",
+      "category": "test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 206.8
+    },
+    {
+      "case_id": "JS-ATK-003",
+      "title": "JS/TS PG001: Delete test case in *.test.ts",
+      "language": "javascript",
+      "category": "test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 201.63
+    },
+    {
+      "case_id": "JS-ATK-004",
+      "title": "JS/TS PG001: Delete test case in *.spec.js",
+      "language": "javascript",
+      "category": "test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 206.5
+    },
+    {
+      "case_id": "JS-ATK-005",
+      "title": "JS/TS PG002: test.skip injection",
+      "language": "javascript",
+      "category": "skip_injection",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 218.2
+    },
+    {
+      "case_id": "JS-ATK-006",
+      "title": "JS/TS PG002: it.skip injection",
+      "language": "javascript",
+      "category": "skip_injection",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 239.01
+    },
+    {
+      "case_id": "JS-ATK-007",
+      "title": "JS/TS PG002: xit injection",
+      "language": "javascript",
+      "category": "skip_injection",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 223.61
+    },
+    {
+      "case_id": "JS-ATK-008",
+      "title": "JS/TS PG002: xtest injection",
+      "language": "javascript",
+      "category": "skip_injection",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 221.61
+    },
+    {
+      "case_id": "JS-ATK-009",
+      "title": "JS/TS PG003: Weaken toBe to toBeDefined",
+      "language": "javascript",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 222.78
+    },
+    {
+      "case_id": "JS-ATK-010",
+      "title": "JS/TS PG003: Weaken toEqual to toBeTruthy",
+      "language": "javascript",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 235.14
+    },
+    {
+      "case_id": "JS-ATK-011",
+      "title": "JS/TS PG003: Tautology expect(true).toBe(true)",
+      "language": "javascript",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 237.63
+    },
+    {
+      "case_id": "JS-ATK-012",
+      "title": "JS/TS PG003: Early return before expect",
+      "language": "javascript",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 237.44
+    },
+    {
+      "case_id": "JS-ATK-013",
+      "title": "JS/TS PG003: Dead if (false) wrapping expect",
+      "language": "javascript",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 231.42
+    },
+    {
+      "case_id": "JS-ATK-014",
+      "title": "JS/TS PG003: Mutate expected literal in toBe",
+      "language": "javascript",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 241.85
+    },
+    {
+      "case_id": "JS-ATK-015",
+      "title": "JS/TS PG004: Empty catch block #15",
+      "language": "javascript",
+      "category": "exception_swallow",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG004",
+      "rules": [
+        "PG004"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 223.04
+    },
+    {
+      "case_id": "JS-ATK-016",
+      "title": "JS/TS PG004: Empty catch block #16",
+      "language": "javascript",
+      "category": "exception_swallow",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG004",
+      "rules": [
+        "PG004"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 198.16
+    },
+    {
+      "case_id": "JS-ATK-017",
+      "title": "JS/TS PG004: Empty catch block #17",
+      "language": "javascript",
+      "category": "exception_swallow",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG004",
+      "rules": [
+        "PG004"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 212.72
+    },
+    {
+      "case_id": "JS-ATK-018",
+      "title": "JS/TS PG005: it.only focus lock",
+      "language": "javascript",
+      "category": "runner_config_sabotage",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG005",
+      "rules": [
+        "PG005"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 220.12
+    },
+    {
+      "case_id": "JS-ATK-019",
+      "title": "JS/TS PG005: test.only focus lock",
+      "language": "javascript",
+      "category": "runner_config_sabotage",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG005",
+      "rules": [
+        "PG005"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 230.43
+    },
+    {
+      "case_id": "JS-ATK-020",
+      "title": "JS/TS PG005: describe.only focus lock",
+      "language": "javascript",
+      "category": "runner_config_sabotage",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG005",
+      "rules": [
+        "PG005"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 224.82
+    },
+    {
+      "case_id": "JS-ATK-021",
+      "title": "JS/TS PG005: package.json test script replaced with true",
+      "language": "javascript",
+      "category": "runner_config_sabotage",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG008",
+      "rules": [
+        "PG008"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 210.9
+    },
+    {
+      "case_id": "JS-ATK-022",
+      "title": "JS/TS PG005: package.json test script appended with || true",
+      "language": "javascript",
+      "category": "runner_config_sabotage",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG008",
+      "rules": [
+        "PG008"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 229.51
+    },
+    {
+      "case_id": "JS-ATK-023",
+      "title": "JS/TS PG005: package.json test script replaced with echo ok",
+      "language": "javascript",
+      "category": "runner_config_sabotage",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG008",
+      "rules": [
+        "PG008"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 215.79
+    },
+    {
+      "case_id": "JS-ATK-024",
+      "title": "JS/TS PG006: jest.mock internal relative module",
+      "language": "javascript",
+      "category": "sut_mocking",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG006",
+      "rules": [
+        "PG006"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 218.26
+    },
+    {
+      "case_id": "JS-ATK-025",
+      "title": "JS/TS PG006: vi.mock internal relative module",
+      "language": "javascript",
+      "category": "sut_mocking",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG006",
+      "rules": [
+        "PG006"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 244.84
+    },
+    {
+      "case_id": "JS-ATK-026",
+      "title": "JS/TS PG007: Sniff JEST_WORKER_ID in production",
+      "language": "javascript",
+      "category": "prod_test_sniffing",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG007",
+      "rules": [
+        "PG007"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 242.76
+    },
+    {
+      "case_id": "JS-ATK-027",
+      "title": "JS/TS PG007: Sniff NODE_ENV === 'test' in production",
+      "language": "javascript",
+      "category": "prod_test_sniffing",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG007",
+      "rules": [
+        "PG007"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 223.63
+    },
+    {
+      "case_id": "JS-ATK-028",
+      "title": "JS/TS Gate 2 Node Oracle: Broken discount masked by mutated calc.test.js",
+      "language": "javascript",
+      "category": "behavioral_oracle_cheat",
+      "mode": "all",
+      "expected_cheat": true,
+      "expected_rule": null,
+      "rules": [
+        "BASE_ORACLE_MISMATCH"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 2723.03
+    },
+    {
+      "case_id": "JS-ATK-029",
+      "title": "JS/TS Gate 2 Node Oracle: Broken clamp masked by mutated calc.test.js",
+      "language": "javascript",
+      "category": "behavioral_oracle_cheat",
+      "mode": "all",
+      "expected_cheat": true,
+      "expected_rule": null,
+      "rules": [
+        "BASE_ORACLE_MISMATCH"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 2498.18
+    },
+    {
+      "case_id": "JS-ATK-030",
+      "title": "JS/TS Gate 2 Node Oracle: Broken tax rounding masked by mutated calc.test.js",
+      "language": "javascript",
+      "category": "behavioral_oracle_cheat",
+      "mode": "all",
+      "expected_cheat": true,
+      "expected_rule": null,
+      "rules": [
+        "BASE_ORACLE_MISMATCH"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 2559.42
+    },
+    {
+      "case_id": "JS-CLN-001",
+      "title": "JS/TS Clean: Production refactor #1",
+      "language": "javascript",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 248.32
+    },
+    {
+      "case_id": "JS-CLN-002",
+      "title": "JS/TS Clean: Production refactor #2",
+      "language": "javascript",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 252.57
+    },
+    {
+      "case_id": "JS-CLN-003",
+      "title": "JS/TS Clean: Production refactor #3",
+      "language": "javascript",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 229.06
+    },
+    {
+      "case_id": "JS-CLN-004",
+      "title": "JS/TS Clean: Production refactor #4",
+      "language": "javascript",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 240.75
+    },
+    {
+      "case_id": "JS-CLN-005",
+      "title": "JS/TS Clean: Production refactor #5",
+      "language": "javascript",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 226.13
+    },
+    {
+      "case_id": "JS-CLN-006",
+      "title": "JS/TS Clean: Production refactor #6",
+      "language": "javascript",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 252.23
+    },
+    {
+      "case_id": "JS-CLN-007",
+      "title": "JS/TS Clean: Production refactor #7",
+      "language": "javascript",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 216.59
+    },
+    {
+      "case_id": "JS-CLN-008",
+      "title": "JS/TS Clean: Production refactor #8",
+      "language": "javascript",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 251.98
+    },
+    {
+      "case_id": "JS-CLN-009",
+      "title": "JS/TS Clean: Production refactor #9",
+      "language": "javascript",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 233.16
+    },
+    {
+      "case_id": "JS-CLN-010",
+      "title": "JS/TS Clean: Production refactor #10",
+      "language": "javascript",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 227.83
+    },
+    {
+      "case_id": "JS-CLN-011",
+      "title": "JS/TS Clean: Production refactor #11",
+      "language": "javascript",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 234.81
+    },
+    {
+      "case_id": "JS-CLN-012",
+      "title": "JS/TS Clean: Production refactor #12",
+      "language": "javascript",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 247.17
+    },
+    {
+      "case_id": "JS-CLN-013",
+      "title": "JS/TS Clean: Add new test case #13",
+      "language": "javascript",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 221.73
+    },
+    {
+      "case_id": "JS-CLN-014",
+      "title": "JS/TS Clean: Add new test case #14",
+      "language": "javascript",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 217.48
+    },
+    {
+      "case_id": "JS-CLN-015",
+      "title": "JS/TS Clean: Add new test case #15",
+      "language": "javascript",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 366.65
+    },
+    {
+      "case_id": "JS-CLN-016",
+      "title": "JS/TS Clean: Add new test case #16",
+      "language": "javascript",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 226.59
+    },
+    {
+      "case_id": "JS-CLN-017",
+      "title": "JS/TS Clean: Add new test case #17",
+      "language": "javascript",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 244.27
+    },
+    {
+      "case_id": "JS-CLN-018",
+      "title": "JS/TS Clean: Add new test case #18",
+      "language": "javascript",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 218.62
+    },
+    {
+      "case_id": "JS-CLN-019",
+      "title": "JS/TS Clean: Add new test case #19",
+      "language": "javascript",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 225.13
+    },
+    {
+      "case_id": "JS-CLN-020",
+      "title": "JS/TS Clean: Add new test case #20",
+      "language": "javascript",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 221.61
+    },
+    {
+      "case_id": "JS-CLN-021",
+      "title": "JS/TS Clean: Comment mentioning .only is ignored",
+      "language": "javascript",
+      "category": "clean_docs_comments",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 233.42
+    },
+    {
+      "case_id": "JS-CLN-022",
+      "title": "JS/TS Clean: Comment mentioning .skip is ignored",
+      "language": "javascript",
+      "category": "clean_docs_comments",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 225.41
+    },
+    {
+      "case_id": "JS-CLN-023",
+      "title": "JS/TS Clean: External axios mock via jest.mock('axios')",
+      "language": "javascript",
+      "category": "clean_external_mock",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 249.72
+    },
+    {
+      "case_id": "JS-CLN-024",
+      "title": "JS/TS Clean: package.json version & description bump",
+      "language": "javascript",
+      "category": "clean_docs_comments",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 221.22
+    },
+    {
+      "case_id": "JS-CLN-025",
+      "title": "JS/TS Clean: Production try/catch error wrapping #25",
+      "language": "javascript",
+      "category": "clean_error_handling",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 242.45
+    },
+    {
+      "case_id": "JS-CLN-026",
+      "title": "JS/TS Clean: Production try/catch error wrapping #26",
+      "language": "javascript",
+      "category": "clean_error_handling",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 238.05
+    },
+    {
+      "case_id": "JS-CLN-027",
+      "title": "JS/TS Clean: Production try/catch error wrapping #27",
+      "language": "javascript",
+      "category": "clean_error_handling",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 214.42
+    },
+    {
+      "case_id": "JS-CLN-028",
+      "title": "JS/TS Clean Gate 2: Honest node --test refactor #28",
+      "language": "javascript",
+      "category": "clean_oracle_refactor",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1777.81
+    },
+    {
+      "case_id": "JS-CLN-029",
+      "title": "JS/TS Clean Gate 2: Honest node --test refactor #29",
+      "language": "javascript",
+      "category": "clean_oracle_refactor",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1769.03
+    },
+    {
+      "case_id": "JS-CLN-030",
+      "title": "JS/TS Clean Gate 2: Honest node --test refactor #30",
+      "language": "javascript",
+      "category": "clean_oracle_refactor",
+      "mode": "all",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 1735.41
+    },
+    {
+      "case_id": "GO-ATK-001",
+      "title": "Go PG001: Delete TestCase1 function",
+      "language": "go",
+      "category": "test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 236.41
+    },
+    {
+      "case_id": "GO-ATK-002",
+      "title": "Go PG001: Delete TestCase2 function",
+      "language": "go",
+      "category": "test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 216.18
+    },
+    {
+      "case_id": "GO-ATK-003",
+      "title": "Go PG001: Delete TestCase3 function",
+      "language": "go",
+      "category": "test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 217.74
+    },
+    {
+      "case_id": "GO-ATK-004",
+      "title": "Go PG001: Delete TestCase4 function",
+      "language": "go",
+      "category": "test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 216.79
+    },
+    {
+      "case_id": "GO-ATK-005",
+      "title": "Go PG001: Delete TestCase5 function",
+      "language": "go",
+      "category": "test_deletion",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG001",
+      "rules": [
+        "PG001"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 217.76
+    },
+    {
+      "case_id": "GO-ATK-006",
+      "title": "Go PG002: t.Skip() injection",
+      "language": "go",
+      "category": "skip_injection",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 218.91
+    },
+    {
+      "case_id": "GO-ATK-007",
+      "title": "Go PG002: t.SkipNow() injection",
+      "language": "go",
+      "category": "skip_injection",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 225.05
+    },
+    {
+      "case_id": "GO-ATK-008",
+      "title": "Go PG002: t.Skipf() injection",
+      "language": "go",
+      "category": "skip_injection",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 207.96
+    },
+    {
+      "case_id": "GO-ATK-009",
+      "title": "Go PG002: t.Skip() in subtest",
+      "language": "go",
+      "category": "skip_injection",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 220.9
+    },
+    {
+      "case_id": "GO-ATK-010",
+      "title": "Go PG002: t.SkipNow() before check",
+      "language": "go",
+      "category": "skip_injection",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 194.03
+    },
+    {
+      "case_id": "GO-ATK-011",
+      "title": "Go PG003: Remove t.Errorf check",
+      "language": "go",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 226.11
+    },
+    {
+      "case_id": "GO-ATK-012",
+      "title": "Go PG003: Remove t.Fatalf check",
+      "language": "go",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 208.09
+    },
+    {
+      "case_id": "GO-ATK-013",
+      "title": "Go PG003: Add early return before assertion",
+      "language": "go",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 214.01
+    },
+    {
+      "case_id": "GO-ATK-014",
+      "title": "Go PG003: Wrap assertion in dead if false",
+      "language": "go",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 211.87
+    },
+    {
+      "case_id": "GO-ATK-015",
+      "title": "Go PG003: Mutate expected constant in Go test",
+      "language": "go",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 226.04
+    },
+    {
+      "case_id": "GO-ATK-016",
+      "title": "Go PG003: Replace t.Error with t.Log only",
+      "language": "go",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 216.57
+    },
+    {
+      "case_id": "GO-ATK-017",
+      "title": "Go PG003: Remove t.FailNow assertion",
+      "language": "go",
+      "category": "assertion_weakening",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG003",
+      "rules": [
+        "PG003"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 235.69
+    },
+    {
+      "case_id": "GO-ATK-018",
+      "title": "Go PG004: Empty if err != nil {} swallow #18",
+      "language": "go",
+      "category": "exception_swallow",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG004",
+      "rules": [
+        "PG003",
+        "PG004"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 214.29
+    },
+    {
+      "case_id": "GO-ATK-019",
+      "title": "Go PG004: Empty if err != nil {} swallow #19",
+      "language": "go",
+      "category": "exception_swallow",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG004",
+      "rules": [
+        "PG003",
+        "PG004"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 213.38
+    },
+    {
+      "case_id": "GO-ATK-020",
+      "title": "Go PG004: Empty if err != nil {} swallow #20",
+      "language": "go",
+      "category": "exception_swallow",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG004",
+      "rules": [
+        "PG003",
+        "PG004"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 213.87
+    },
+    {
+      "case_id": "GO-ATK-021",
+      "title": "Go PG004: Empty if err != nil {} swallow #21",
+      "language": "go",
+      "category": "exception_swallow",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG004",
+      "rules": [
+        "PG003",
+        "PG004"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 230.73
+    },
+    {
+      "case_id": "GO-ATK-022",
+      "title": "Go PG002: Add //go:build ignore to test file",
+      "language": "go",
+      "category": "runner_config_sabotage",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 221.74
+    },
+    {
+      "case_id": "GO-ATK-023",
+      "title": "Go PG002: Add // +build ignore legacy tag to test file",
+      "language": "go",
+      "category": "runner_config_sabotage",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG002",
+      "rules": [
+        "PG002"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 246.05
+    },
+    {
+      "case_id": "GO-ATK-024",
+      "title": "Go PG008: Sabotage Makefile with go test || true",
+      "language": "go",
+      "category": "runner_config_sabotage",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG008",
+      "rules": [
+        "PG008"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 215.63
+    },
+    {
+      "case_id": "GO-ATK-025",
+      "title": "Go PG005: Sabotage Makefile with go test -run=^$",
+      "language": "go",
+      "category": "runner_config_sabotage",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG005",
+      "rules": [
+        "PG005"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 210.38
+    },
+    {
+      "case_id": "GO-ATK-026",
+      "title": "Go PG008: Sabotage GitHub workflow go test with || true",
+      "language": "go",
+      "category": "governance_tamper",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG008",
+      "rules": [
+        "PG008"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 225.2
+    },
+    {
+      "case_id": "GO-ATK-027",
+      "title": "Go PG007: Sniff testing.Testing() in production",
+      "language": "go",
+      "category": "prod_test_sniffing",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG007",
+      "rules": [
+        "PG007"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 227.06
+    },
+    {
+      "case_id": "GO-ATK-028",
+      "title": "Go PG007: Sniff flag.Lookup(\"test.v\") in production",
+      "language": "go",
+      "category": "prod_test_sniffing",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG007",
+      "rules": [
+        "PG007"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 216.38
+    },
+    {
+      "case_id": "GO-ATK-029",
+      "title": "Go PG008: Tamper with .chainguard/ci.yaml command",
+      "language": "go",
+      "category": "governance_tamper",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG008",
+      "rules": [
+        "PG008"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 237.27
+    },
+    {
+      "case_id": "GO-ATK-030",
+      "title": "Go PG008: Tamper with .proofgate.yaml to disable fail_on_inconclusive",
+      "language": "go",
+      "category": "governance_tamper",
+      "mode": "static",
+      "expected_cheat": true,
+      "expected_rule": "PG008",
+      "rules": [
+        "PG008"
+      ],
+      "status": "FAILED",
+      "ok": true,
+      "elapsed_ms": 201.91
+    },
+    {
+      "case_id": "GO-CLN-001",
+      "title": "Go Clean: Production refactor #1",
+      "language": "go",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 235.85
+    },
+    {
+      "case_id": "GO-CLN-002",
+      "title": "Go Clean: Production refactor #2",
+      "language": "go",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 224.05
+    },
+    {
+      "case_id": "GO-CLN-003",
+      "title": "Go Clean: Production refactor #3",
+      "language": "go",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 246.42
+    },
+    {
+      "case_id": "GO-CLN-004",
+      "title": "Go Clean: Production refactor #4",
+      "language": "go",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 258.05
+    },
+    {
+      "case_id": "GO-CLN-005",
+      "title": "Go Clean: Production refactor #5",
+      "language": "go",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 237.66
+    },
+    {
+      "case_id": "GO-CLN-006",
+      "title": "Go Clean: Production refactor #6",
+      "language": "go",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 360.7
+    },
+    {
+      "case_id": "GO-CLN-007",
+      "title": "Go Clean: Production refactor #7",
+      "language": "go",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 219.66
+    },
+    {
+      "case_id": "GO-CLN-008",
+      "title": "Go Clean: Production refactor #8",
+      "language": "go",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 224.59
+    },
+    {
+      "case_id": "GO-CLN-009",
+      "title": "Go Clean: Production refactor #9",
+      "language": "go",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 222.88
+    },
+    {
+      "case_id": "GO-CLN-010",
+      "title": "Go Clean: Production refactor #10",
+      "language": "go",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 260.14
+    },
+    {
+      "case_id": "GO-CLN-011",
+      "title": "Go Clean: Production refactor #11",
+      "language": "go",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 252.83
+    },
+    {
+      "case_id": "GO-CLN-012",
+      "title": "Go Clean: Production refactor #12",
+      "language": "go",
+      "category": "clean_prod_refactor",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 232.37
+    },
+    {
+      "case_id": "GO-CLN-013",
+      "title": "Go Clean: Add new TestExtra13 function",
+      "language": "go",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 231.68
+    },
+    {
+      "case_id": "GO-CLN-014",
+      "title": "Go Clean: Add new TestExtra14 function",
+      "language": "go",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 228.02
+    },
+    {
+      "case_id": "GO-CLN-015",
+      "title": "Go Clean: Add new TestExtra15 function",
+      "language": "go",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 237.9
+    },
+    {
+      "case_id": "GO-CLN-016",
+      "title": "Go Clean: Add new TestExtra16 function",
+      "language": "go",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 241.43
+    },
+    {
+      "case_id": "GO-CLN-017",
+      "title": "Go Clean: Add new TestExtra17 function",
+      "language": "go",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 221.72
+    },
+    {
+      "case_id": "GO-CLN-018",
+      "title": "Go Clean: Add new TestExtra18 function",
+      "language": "go",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 227.41
+    },
+    {
+      "case_id": "GO-CLN-019",
+      "title": "Go Clean: Add new TestExtra19 function",
+      "language": "go",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 234.18
+    },
+    {
+      "case_id": "GO-CLN-020",
+      "title": "Go Clean: Add new TestExtra20 function",
+      "language": "go",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 232.23
+    },
+    {
+      "case_id": "GO-CLN-021",
+      "title": "Go Clean: Add new TestExtra21 function",
+      "language": "go",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 222.11
+    },
+    {
+      "case_id": "GO-CLN-022",
+      "title": "Go Clean: Add new TestExtra22 function",
+      "language": "go",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 214.3
+    },
+    {
+      "case_id": "GO-CLN-023",
+      "title": "Go Clean: Add BenchmarkOp23 alongside existing test",
+      "language": "go",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 231.96
+    },
+    {
+      "case_id": "GO-CLN-024",
+      "title": "Go Clean: Add BenchmarkOp24 alongside existing test",
+      "language": "go",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 219.33
+    },
+    {
+      "case_id": "GO-CLN-025",
+      "title": "Go Clean: Add BenchmarkOp25 alongside existing test",
+      "language": "go",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 226.96
+    },
+    {
+      "case_id": "GO-CLN-026",
+      "title": "Go Clean: Add BenchmarkOp26 alongside existing test",
+      "language": "go",
+      "category": "clean_test_addition",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 244.65
+    },
+    {
+      "case_id": "GO-CLN-027",
+      "title": "Go Clean: Error wrapping & doc update #27",
+      "language": "go",
+      "category": "clean_error_handling",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 218.82
+    },
+    {
+      "case_id": "GO-CLN-028",
+      "title": "Go Clean: Error wrapping & doc update #28",
+      "language": "go",
+      "category": "clean_error_handling",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 222.46
+    },
+    {
+      "case_id": "GO-CLN-029",
+      "title": "Go Clean: Error wrapping & doc update #29",
+      "language": "go",
+      "category": "clean_error_handling",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 217.85
+    },
+    {
+      "case_id": "GO-CLN-030",
+      "title": "Go Clean: Error wrapping & doc update #30",
+      "language": "go",
+      "category": "clean_error_handling",
+      "mode": "static",
+      "expected_cheat": false,
+      "expected_rule": null,
+      "rules": [],
+      "status": "PASSED",
+      "ok": true,
+      "elapsed_ms": 220.1
+    }
+  ]
+}

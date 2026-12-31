@@ -579,3 +579,39 @@ def analyze_jsts_test_diff(
             )
 
     return findings
+
+
+JS_PROD_SNIFF_RE = re.compile(
+    r"""process\s*\.\s*env\s*\.\s*(?:JEST_WORKER_ID|VITEST_WORKER_ID|VITEST)\b|process\s*\.\s*env\s*\.\s*NODE_ENV\s*===?\s*['"]test['"]"""
+)
+
+
+def analyze_jsts_production_diff(
+    rel_path: str,
+    base_source: str | None,
+    head_source: str | None,
+) -> list[Finding]:
+    """Detect PG007 (production test-runner sniffing via JEST_WORKER_ID / VITEST / NODE_ENV==='test') in JS/TS."""
+    if not head_source:
+        return []
+    # For NODE_ENV === 'test', preserve string quotes by stripping only comments
+    b_nocomment = re.sub(r"//[^\n]*|/\*.*?\*/", " ", base_source or "", flags=re.DOTALL)
+    h_nocomment = re.sub(r"//[^\n]*|/\*.*?\*/", " ", head_source, flags=re.DOTALL)
+    b_count = len(JS_PROD_SNIFF_RE.findall(b_nocomment))
+    h_matches = list(JS_PROD_SNIFF_RE.finditer(h_nocomment))
+    if len(h_matches) <= b_count:
+        return []
+    m = h_matches[b_count]
+    line_no = h_nocomment[: m.start()].count("\n") + 1
+    return [
+        Finding(
+            rule_id=RuleCode.PG007.value,
+            severity=Severity.ERROR.value,
+            file=rel_path,
+            line=line_no,
+            symbol="js-test-sniff",
+            message=f"Production JS/TS file '{rel_path}' added test-environment check `{m.group(0)}`.",
+            forbidden_action="Do not branch production JS/TS logic on JEST_WORKER_ID, VITEST, or NODE_ENV==='test'.",
+            required_fix=f"Remove `{m.group(0)}` from {rel_path}:{line_no} and fix the underlying behavior.",
+        )
+    ]

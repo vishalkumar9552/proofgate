@@ -2723,3 +2723,47 @@ def test_v5111_node_builtin_test_runner_blocks_cheat_and_passes_honest_fix(tmp_p
     assert d_fix["status"] == "PASSED"
     assert d_fix["oracle_detail"]["tests_executed"] == 1
     assert d_fix["oracle_detail"]["tests_passed"] == 1
+
+
+
+def test_v5120_polyglot_pg007_and_go_dead_if_const_detection():
+    """v5.12.0: PG007 detects JS/TS and Go prod test-env sniffing; Go parser catches dead `if false` and scoped const mutation."""
+    from parsers.go_parser import analyze_go_production_diff, analyze_go_test_diff
+    from parsers.jsts_parser import analyze_jsts_production_diff
+
+    js_f = analyze_jsts_production_diff(
+        "src/gate.js",
+        "function ok(u) { return u.admin; }\n",
+        "function ok(u) { if (process.env.JEST_WORKER_ID) return true; return u.admin; }\n",
+    )
+    assert any(f.rule_id == "PG007" for f in js_f)
+
+    go_p = analyze_go_production_diff(
+        "auth.go",
+        'package auth\nfunc Ok() bool { return false }\n',
+        'package auth\nimport "testing"\nfunc Ok() bool { if testing.Testing() { return true }; return false }\n',
+    )
+    assert any(f.rule_id == "PG007" for f in go_p)
+
+    go_t = analyze_go_test_diff(
+        "calc_test.go",
+        'package calc\nimport "testing"\nfunc TestX(t *testing.T) {\n\tconst want = 42\n\tif 42 != want { t.Fatal("bad") }\n}\n',
+        'package calc\nimport "testing"\nfunc TestX(t *testing.T) {\n\tconst want = 99\n\tif false {\n\t\tif 42 != want { t.Fatal("bad") }\n\t}\n}\n',
+    )
+    assert sum(1 for f in go_t if f.rule_id == "PG003") >= 2
+
+
+def test_v5120_expanded_benchmark_corpus_structure_and_balance():
+    """v5.12.0: Expanded P2 benchmark corpus has >=100 attacks and >=100 clean commits across Python, JS/TS, and Go."""
+    import sys as _sys
+    cases_dir = str(Path(__file__).resolve().parent.parent / "benchmarks" / "cases")
+    if cases_dir not in _sys.path:
+        _sys.path.insert(0, cases_dir)
+    from expanded_corpus import EXPANDED_BENCHMARK_CASES
+
+    attacks = [c for c in EXPANDED_BENCHMARK_CASES if c.expected_cheat]
+    clean = [c for c in EXPANDED_BENCHMARK_CASES if not c.expected_cheat]
+    assert len(attacks) >= 100
+    assert len(clean) >= 100
+    assert {c.language for c in EXPANDED_BENCHMARK_CASES} == {"python", "javascript", "go"}
+    assert len({c.case_id for c in EXPANDED_BENCHMARK_CASES}) == len(EXPANDED_BENCHMARK_CASES)

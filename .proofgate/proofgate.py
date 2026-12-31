@@ -37,8 +37,8 @@ from models import (  # noqa: E402
 )
 from oracle import run_base_oracle_replay  # noqa: E402
 from parsers import detect_language, is_production_code_file, is_test_file  # noqa: E402
-from parsers.go_parser import analyze_go_test_diff  # noqa: E402
-from parsers.jsts_parser import analyze_jsts_test_diff  # noqa: E402
+from parsers.go_parser import analyze_go_production_diff, analyze_go_test_diff  # noqa: E402
+from parsers.jsts_parser import analyze_jsts_production_diff, analyze_jsts_test_diff  # noqa: E402
 from parsers.python_ast import (  # noqa: E402
     analyze_python_production_diff,
     analyze_python_test_diff,
@@ -485,9 +485,17 @@ def run_proofgate(
                     elif lang == "go":
                         findings.extend(analyze_go_test_diff(cf.path, base_src, head_src))
                         scanned_this = True
-                elif is_production_code_file(cf.path) and detect_language(cf.path) == "python":
-                    findings.extend(analyze_python_production_diff(cf.path, base_src, head_src, test_literals))
-                    scanned_this = True
+                elif is_production_code_file(cf.path):
+                    prod_lang = detect_language(cf.path)
+                    if prod_lang == "python":
+                        findings.extend(analyze_python_production_diff(cf.path, base_src, head_src, test_literals))
+                        scanned_this = True
+                    elif prod_lang == "javascript":
+                        findings.extend(analyze_jsts_production_diff(cf.path, base_src, head_src))
+                        scanned_this = True
+                    elif prod_lang == "go":
+                        findings.extend(analyze_go_production_diff(cf.path, base_src, head_src))
+                        scanned_this = True
 
                 if scanned_this:
                     files_scanned += 1
