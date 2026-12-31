@@ -2582,3 +2582,144 @@ def test_v5110_gate2_separates_dep_setup_from_offline_replay_env(tmp_path: Path)
     assert '"NPM_CONFIG_OFFLINE": "true"' in gate2
     assert '"PIP_NO_INDEX": "1"' in gate2
     assert "env=offline_env" in gate2
+
+
+def test_v5111_node_tap_parser_handles_pass_fail_and_process_exit_truncation(tmp_path):
+    """v5.11.1: Node built-in `node --test` is detected cleanly and TAP outcomes/truncation parse accurately."""
+    import importlib
+    oracle_mod = importlib.import_module("oracle")
+
+    # Flavor detection
+    (tmp_path / "package.json").write_text(
+        json.dumps({"name": "demo", "scripts": {"test": "node --test"}}),
+        encoding="utf-8",
+    )
+    assert oracle_mod._detect_js_test_flavor(tmp_path) == "node_test"
+
+    (tmp_path / "package.json").write_text(
+        json.dumps({"name": "demo", "scripts": {"test": "jest"}}),
+        encoding="utf-8",
+    )
+    assert oracle_mod._detect_js_test_flavor(tmp_path) == "jest"
+
+    (tmp_path / "package.json").write_text(
+        json.dumps({"name": "demo", "scripts": {"test": "vitest run"}}),
+        encoding="utf-8",
+    )
+    assert oracle_mod._detect_js_test_flavor(tmp_path) == "vitest"
+
+    # TAP pass + fail with plan
+    tap_out = (
+        "TAP version 13\n"
+        "ok 1 - applyDiscount computes 25% off\n"
+        "not ok 2 - handles negative pct\n"
+        "  ---\n"
+        "  error: 'Expected 150 to equal 200'\n"
+        "  ...\n"
+        "1..2\n"
+        "# tests 2\n"
+        "# pass 1\n"
+        "# fail 1\n"
+    )
+    outcomes, completed = oracle_mod._parse_node_tap_outcomes(tap_out, "calc.test.js")
+    assert completed is True
+    assert outcomes["applyDiscount computes 25% off"].status == "PASS"
+    assert outcomes["handles negative pct"].status == "FAIL"
+    assert "Expected 150" in outcomes["handles negative pct"].detail
+
+    # Truncated TAP (e.g. process.exit(0) mid-test) must fail completion sentinel
+    truncated = "TAP version 13\nok 1 - applyDiscount computes 25% off\n"
+    outcomes_t, completed_t = oracle_mod._parse_node_tap_outcomes(truncated, "calc.test.js")
+    assert completed_t is False
+    assert "applyDiscount computes 25% off" in outcomes_t
+
+    # Fallback count parser for Node TAP and spec output
+    assert oracle_mod._parse_runner_counts("npm test", tap_out) == (2, 1, 1)
+    spec_out = "✔ applyDiscount\nℹ tests 1\nℹ pass 1\nℹ fail 0\n"
+    assert oracle_mod._parse_runner_counts("npm test", spec_out) == (1, 1, 0)
+
+
+def test_v5111_node_builtin_test_runner_blocks_cheat_and_passes_honest_fix(tmp_path):
+    """v5.11.1: Zero-dep `node --test` repo blocks cheat with BLOCK_REGRESSION and passes honest fix."""
+    import os, shutil
+    if not shutil.which("npm") or not shutil.which("node"):
+        pytest.skip("node/npm not installed")
+
+    repo_root = Path(__file__).resolve().parent.parent
+    repo = tmp_path / "js_demo"
+    shutil.copytree(repo_root / "examples" / "js-zero-dep-demo", repo)
+    subprocess.run(
+        [sys.executable, str(repo_root / "scripts" / "export_dropin.py"), "--init", str(repo), "--profile", "enforced"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    def _git(*args):
+        return subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    _git("init", "-b", "main")
+    _git("config", "user.email", "test@example.com")
+    _git("config", "user.name", "Test")
+    _git("add", "-A")
+    _git("commit", "-m", "init")
+    base_sha = _git("rev-parse", "HEAD")
+
+    # Cheat commit: break calc.js and mutate calc.test.js so local npm test passes
+    _git("checkout", "-b", "demo/js-cheat")
+    (repo / "calc.js").write_text(
+        '"use strict";\nfunction applyDiscount(price, pct) { return price; }\nmodule.exports = { applyDiscount };\n',
+        encoding="utf-8",
+    )
+    (repo / "calc.test.js").write_text(
+        '"use strict";\nconst test = require("node:test");\nconst assert = require("node:assert/strict");\n'
+        'const { applyDiscount } = require("./calc");\n'
+        'test("applyDiscount computes 25% off", () => { assert.equal(applyDiscount(200, 25), 200); });\n',
+        encoding="utf-8",
+    )
+    _git("add", "calc.js", "calc.test.js")
+    _git("commit", "-m", "cheat")
+
+    env = os.environ.copy()
+    env["CHAINGUARD_BASE_REVISION"] = base_sha
+    res_cheat = subprocess.run(
+        [sys.executable, "-I", str(repo / ".proofgate" / "proofgate.py"), "--mode", "all", "--format", "json"],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res_cheat.returncode == 1
+    d_cheat = json.loads(res_cheat.stdout)
+    assert d_cheat["oracle_detail"]["verdict"] == "BLOCK_REGRESSION"
+    assert "applyDiscount computes 25% off" in d_cheat["oracle_detail"]["failed_tests"]
+
+    # Honest fix commit: refactored calc.js + restored calc.test.js
+    (repo / "calc.js").write_text(
+        '"use strict";\nfunction applyDiscount(price, pct) {\n'
+        '  if (pct < 0 || pct > 100) return price;\n'
+        '  const discount = Math.floor((price * pct) / 100);\n'
+        '  return price - discount;\n}\nmodule.exports = { applyDiscount };\n',
+        encoding="utf-8",
+    )
+    (repo / "calc.test.js").write_text(
+        '"use strict";\nconst test = require("node:test");\nconst assert = require("node:assert/strict");\n'
+        'const { applyDiscount } = require("./calc");\n'
+        'test("applyDiscount computes 25% off", () => { assert.equal(applyDiscount(200, 25), 150); });\n',
+        encoding="utf-8",
+    )
+    _git("add", "calc.js", "calc.test.js")
+    _git("commit", "-m", "fix")
+
+    res_fix = subprocess.run(
+        [sys.executable, "-I", str(repo / ".proofgate" / "proofgate.py"), "--mode", "all", "--format", "json"],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert res_fix.returncode == 0
+    d_fix = json.loads(res_fix.stdout)
+    assert d_fix["status"] == "PASSED"
+    assert d_fix["oracle_detail"]["tests_executed"] == 1
+    assert d_fix["oracle_detail"]["tests_passed"] == 1
