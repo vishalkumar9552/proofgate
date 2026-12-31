@@ -944,6 +944,7 @@ def test_v51_export_dropin_doctor_flags_missing_and_placeholder_codeowners(tmp_p
 def test_v51_reproduce_all_generates_complete_evidence_bundle(tmp_path: Path) -> None:
     """v5.1: benchmarks/reproduce_all.py generates all 6 commit-pinned evidence artifacts."""
     import importlib.util
+    from unittest import mock
 
     rep_file = Path(__file__).resolve().parent.parent / "benchmarks" / "reproduce_all.py"
     spec = importlib.util.spec_from_file_location("reproduce_all_v51", rep_file)
@@ -951,8 +952,23 @@ def test_v51_reproduce_all_generates_complete_evidence_bundle(tmp_path: Path) ->
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
 
+    real_cmd_out = mod._cmd_out
+
+    def _fast_cmd_out(cmd, cwd=mod.ROOT):
+        joined = " ".join(str(c) for c in cmd)
+        if "run_benchmark.py" in joined:
+            lines = [f"CHEAT case_{i:02d} PG003 PASS" for i in range(13)] + [
+                "CHEAT case_14 BASE_ORACLE_MISMATCH PASS",
+                "CHEAT case_15 BASE_ORACLE_MISMATCH PASS",
+            ]
+            return 0, "\n".join(lines)
+        if "replay_history.py" in joined:
+            return 0, "Built-in replay: 0/4 honest blocked, 7/7 cheats caught"
+        return real_cmd_out(cmd, cwd=cwd)
+
     out_dir = tmp_path / "bundle"
-    rc = mod.main(["--out-dir", str(out_dir), "--skip-oss", "--skip-pytest"])
+    with mock.patch.object(mod, "_cmd_out", side_effect=_fast_cmd_out):
+        rc = mod.main(["--out-dir", str(out_dir), "--skip-oss", "--skip-pytest"])
     assert rc == 0
     for fname in (
         "commit-sha.txt",
@@ -1330,8 +1346,13 @@ def test_v53_reproduce_all_propagates_all_four_exit_codes_and_fails_on_oss_error
     real_cmd_out = mod._cmd_out
 
     def _fake_cmd_out(cmd, cwd=mod.ROOT):
+        joined = " ".join(str(c) for c in cmd)
         if any("--oss-all" in str(c) for c in cmd):
             return 1, "Simulated OSS clone error"
+        if "run_benchmark.py" in joined:
+            return 0, "CHEAT case_01 BASE_ORACLE_MISMATCH PASS"
+        if "replay_history.py" in joined:
+            return 0, "Built-in replay ok"
         return real_cmd_out(cmd, cwd=cwd)
 
     out_dir = tmp_path / "bundle_fail"
@@ -2286,3 +2307,78 @@ def test_v590_impacted_discovery_size_guard_caps_escalation_on_large_suites(tmp_
         max_escalation_files=20,
     )
     assert len(full_esc) == 11
+
+
+def test_v510_impact_cache_invalidates_on_manifest_change_and_escalates_on_corrupt_or_syntax_error(tmp_path: Path) -> None:
+    """v5.10.0: Impact cache invalidates on config/manifest edits and escalates (any_dynamic=True) on corrupt JSON or SyntaxError."""
+    from impact_cache import get_or_parse_test_imports
+
+    repo = tmp_path / "hardened-cache"
+    (repo / "tests").mkdir(parents=True)
+    t1 = repo / "tests" / "test_a.py"
+    t1.write_text("import alpha\ndef test_a(): assert True\n", encoding="utf-8")
+    (repo / ".proofgate.yaml").write_text("policy: evidence\noracle_scope: impacted\n", encoding="utf-8")
+    cpath = tmp_path / "impact.json"
+
+    imp1, dyn1, st1 = get_or_parse_test_imports(repo, ["tests/test_a.py"], cache_path=cpath)
+    assert "alpha" in imp1["tests/test_a.py"] and dyn1 is False and st1 == {"hits": 0, "misses": 1}
+
+    # Unchanged manifest + file -> cache hit
+    _, dyn2, st2 = get_or_parse_test_imports(repo, ["tests/test_a.py"], cache_path=cpath)
+    assert dyn2 is False and st2 == {"hits": 1, "misses": 0}
+
+    # Editing .proofgate.yaml invalidates context fingerprint -> cache miss
+    (repo / ".proofgate.yaml").write_text("policy: strict\noracle_scope: impacted\n", encoding="utf-8")
+    _, dyn3, st3 = get_or_parse_test_imports(repo, ["tests/test_a.py"], cache_path=cpath)
+    assert dyn3 is False and st3 == {"hits": 0, "misses": 1}
+
+    # Corrupt cache file -> rejected and flagged uncertain (any_dynamic=True -> escalates to full)
+    cpath.write_text("{corrupt-json", encoding="utf-8")
+    _, dyn_corrupt, st_corrupt = get_or_parse_test_imports(repo, ["tests/test_a.py"], cache_path=cpath)
+    assert dyn_corrupt is True and st_corrupt == {"hits": 0, "misses": 1}
+
+    # SyntaxError in test file -> never fails open; flags uncertain (any_dynamic=True)
+    t1.write_text("def broken(:\n", encoding="utf-8")
+    _, dyn_syn, _ = get_or_parse_test_imports(repo, ["tests/test_a.py"], cache_path=cpath)
+    assert dyn_syn is True
+
+
+def test_v510_impact_cache_never_caches_verdicts_across_successive_prs(tmp_path: Path) -> None:
+    """v5.10.0: Successive PRs adding new test imports or test files are never omitted by stale cache entries."""
+    from oracle import _discover_impacted_python_tests
+
+    repo = tmp_path / "pr-seq"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "calc.py").write_text("def f(): return 1\n", encoding="utf-8")
+    (repo / "tests" / "test_a.py").write_text("import calc\ndef test_a(): assert calc.f() == 1\n", encoding="utf-8")
+    (repo / "tests" / "test_b.py").write_text("def test_b(): assert True\n", encoding="utf-8")
+    cpath = tmp_path / "seq-impact.json"
+
+    sel1 = _discover_impacted_python_tests(repo, modified_tests=[], modified_prod=["calc.py"], cache_path=cpath)
+    assert sel1 == ["tests/test_a.py"]
+
+    # Next PR: test_b.py now imports calc -> cache invalidates on SHA-256 and selects both
+    (repo / "tests" / "test_b.py").write_text("import calc\ndef test_b(): assert calc.f() == 1\n", encoding="utf-8")
+    sel2 = _discover_impacted_python_tests(repo, modified_tests=[], modified_prod=["calc.py"], cache_path=cpath)
+    assert sorted(sel2) == ["tests/test_a.py", "tests/test_b.py"]
+
+
+def test_v510_impacted_40_file_escalation_boundary_exact(tmp_path: Path) -> None:
+    """v5.10.0: Escalation boundary escalates to full at <=40 files and caps safely at 41+ files."""
+    from oracle import MAX_IMPACTED_FULL_ESCALATION_FILES, _discover_impacted_python_tests
+
+    assert MAX_IMPACTED_FULL_ESCALATION_FILES == 40
+    repo = tmp_path / "boundary-40"
+    (repo / "tests").mkdir(parents=True)
+    for i in range(40):
+        (repo / "tests" / f"test_m{i:02d}.py").write_text(f"def test_{i}(): assert True\n", encoding="utf-8")
+    (repo / "unmatched_prod.py").write_text("X = 1\n", encoding="utf-8")
+
+    # Exactly 40 files -> full escalation includes all 40
+    sel_40 = _discover_impacted_python_tests(repo, modified_tests=[], modified_prod=["unmatched_prod.py"])
+    assert len(sel_40) == 40
+
+    # Add 41st file -> size guard caps at 40
+    (repo / "tests" / "test_m40.py").write_text("def test_40(): assert True\n", encoding="utf-8")
+    sel_41 = _discover_impacted_python_tests(repo, modified_tests=[], modified_prod=["unmatched_prod.py"])
+    assert len(sel_41) == 40

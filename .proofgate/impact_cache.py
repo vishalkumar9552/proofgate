@@ -1,8 +1,14 @@
 """Pure-stdlib content-addressed JSON test-impact cache for ProofGate Gate 2.
 
-Caches per-file Python AST import sets and dynamic-import flags keyed by
-`(rel_posix_path, sha256)` so repeated `oracle_scope: impacted` runs skip
-redundant `ast.parse()` calls on unchanged test files.
+Caches ONLY per-file Python AST `(imports, dynamic)` extraction—never security
+verdicts or cross-PR test selections—keyed by:
+  - engine/parser fingerprint (`PROOFGATE_VERSION` + SHA-256 of `impact_cache.py`)
+  - repository context fingerprint (`.proofgate.yaml` + Python/test manifests)
+  - raw file SHA-256 bytes
+
+Security invariant: any malformed/unreadable cache file, `SyntaxError`, or
+unreadable test file is treated as uncertain (`any_dynamic=True`) so Gate 2
+conservatively escalates to full replay rather than risking a false-green pass.
 """
 
 from __future__ import annotations
@@ -15,7 +21,50 @@ import secrets
 import tempfile
 from pathlib import Path
 
-CACHE_SCHEMA_VERSION = 1
+try:
+    from __init__ import PROOFGATE_VERSION
+except ImportError:  # pragma: no cover
+    PROOFGATE_VERSION = "5.10.0"
+
+CACHE_SCHEMA_VERSION = 2
+
+_CONTEXT_MANIFESTS = (
+    ".proofgate.yaml",
+    "pyproject.toml",
+    "requirements.txt",
+    "requirements-dev.txt",
+    "requirements-test.txt",
+    "setup.cfg",
+    "pytest.ini",
+    "tox.ini",
+)
+
+
+def engine_fingerprint() -> str:
+    """Return a deterministic fingerprint of ProofGate version + impact parser code."""
+    h = hashlib.sha256()
+    h.update(PROOFGATE_VERSION.encode("utf-8"))
+    try:
+        h.update(Path(__file__).read_bytes())
+    except OSError:
+        h.update(b"missing-self")
+    return f"{PROOFGATE_VERSION}:{h.hexdigest()[:16]}"
+
+
+def compute_context_fingerprint(tree_root: Path) -> str:
+    """Hash repo-level config and dependency manifests that can alter test discovery."""
+    h = hashlib.sha256()
+    for rel in _CONTEXT_MANIFESTS:
+        fp = tree_root / rel
+        if fp.is_file():
+            try:
+                h.update(rel.encode("utf-8"))
+                h.update(b"\0")
+                h.update(fp.read_bytes())
+                h.update(b"\0")
+            except OSError:
+                h.update(f"err:{rel}".encode("utf-8"))
+    return h.hexdigest()[:16]
 
 
 def _has_dynamic_import_calls(tree: ast.AST) -> bool:
@@ -32,7 +81,8 @@ def _extract_imports_and_dynamic(source: str, filename: str) -> tuple[list[str],
     try:
         tree = ast.parse(source, filename=filename)
     except SyntaxError:
-        return [], False
+        # Fail-closed on unparseable Python files: treat as uncertain so caller escalates.
+        return [], True
     dynamic = _has_dynamic_import_calls(tree)
     imported: set[str] = set()
     for node in ast.walk(tree):
@@ -50,28 +100,56 @@ def _extract_imports_and_dynamic(source: str, filename: str) -> tuple[list[str],
 
 def default_cache_path(tree_root: Path) -> Path:
     """Return a per-repository cache file path inside the system temp directory."""
-    # Anchor on repo folder name (stable across worktrees if caller passes repo_key, or worktree parent)
     key = hashlib.sha256(str(tree_root.resolve()).encode("utf-8")).hexdigest()[:16]
     return Path(tempfile.gettempdir()) / "proofgate-impact-cache" / f"impact-{key}.json"
 
 
-def _load_cache(cache_path: Path) -> dict[str, dict[str, object]]:
-    if not cache_path.is_file():
-        return {}
+def _load_cache(
+    cache_path: Path,
+    expected_engine_fp: str,
+    expected_context_fp: str,
+) -> tuple[dict[str, dict[str, object]], bool]:
+    """Return (files_map, cache_corrupt_or_unreadable).
+
+    - Missing cache file -> ({}, False) (cold cache, not an error).
+    - Valid cache with mismatched engine/context fingerprint -> ({}, False) (clean invalidation).
+    - Malformed JSON, wrong types, or unreadable file -> ({}, True) (escalate conservatively).
+    """
+    if not cache_path.exists():
+        return {}, False
     try:
         raw = json.loads(cache_path.read_text(encoding="utf-8", errors="replace"))
-        if isinstance(raw, dict) and raw.get("schema") == CACHE_SCHEMA_VERSION and isinstance(raw.get("files"), dict):
-            return dict(raw["files"])
     except (OSError, json.JSONDecodeError):
-        pass
-    return {}
+        return {}, True
+
+    if not isinstance(raw, dict) or not isinstance(raw.get("files"), dict):
+        return {}, True
+
+    if (
+        raw.get("schema") != CACHE_SCHEMA_VERSION
+        or raw.get("engine_fp") != expected_engine_fp
+        or raw.get("context_fp") != expected_context_fp
+    ):
+        return {}, False
+
+    return dict(raw["files"]), False
 
 
-def _save_cache_atomically(cache_path: Path, files_map: dict[str, dict[str, object]]) -> None:
+def _save_cache_atomically(
+    cache_path: Path,
+    files_map: dict[str, dict[str, object]],
+    engine_fp: str,
+    context_fp: str,
+) -> None:
     try:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache_path.parent / f".{cache_path.name}.{secrets.token_hex(4)}.tmp"
-        payload = {"schema": CACHE_SCHEMA_VERSION, "files": files_map}
+        payload = {
+            "schema": CACHE_SCHEMA_VERSION,
+            "engine_fp": engine_fp,
+            "context_fp": context_fp,
+            "files": files_map,
+        }
         tmp.write_text(json.dumps(payload, separators=(",", ":")), encoding="utf-8")
         os.replace(tmp, cache_path)
     except OSError:
@@ -82,21 +160,34 @@ def get_or_parse_test_imports(
     tree_root: Path,
     rel_files: list[str],
     cache_path: Path | None = None,
+    context_fingerprint: str | None = None,
 ) -> tuple[dict[str, set[str]], bool, dict[str, int]]:
-    """Return (imports_by_rel, any_dynamic_import, stats) using content-addressed SHA-256 caching."""
+    """Return (imports_by_rel, any_dynamic_or_uncertain, stats) with hardened SHA-256 caching."""
     cpath = cache_path or default_cache_path(tree_root)
-    cached_files = _load_cache(cpath)
+    eng_fp = engine_fingerprint()
+    ctx_fp = context_fingerprint if context_fingerprint is not None else compute_context_fingerprint(tree_root)
+    cached_files, cache_corrupt = _load_cache(cpath, eng_fp, ctx_fp)
+
     imports_by_rel: dict[str, set[str]] = {}
-    any_dynamic = False
+    any_dynamic = cache_corrupt
     hits = 0
     misses = 0
-    dirty = False
+    dirty = cache_corrupt
+
+    # Prune entries for deleted files so stale paths never accumulate across PRs.
+    stale_keys = [k for k in list(cached_files.keys()) if not (tree_root / k).is_file()]
+    if stale_keys:
+        for k in stale_keys:
+            cached_files.pop(k, None)
+        dirty = True
 
     for rel in rel_files:
         fpath = tree_root / rel
         try:
             raw_bytes = fpath.read_bytes()
         except OSError:
+            any_dynamic = True
+            misses += 1
             continue
         digest = hashlib.sha256(raw_bytes).hexdigest()
         entry = cached_files.get(rel)
@@ -104,9 +195,10 @@ def get_or_parse_test_imports(
             isinstance(entry, dict)
             and entry.get("sha256") == digest
             and isinstance(entry.get("imports"), list)
+            and all(isinstance(x, str) for x in entry["imports"])
             and isinstance(entry.get("dynamic"), bool)
         ):
-            imports_by_rel[rel] = {str(x) for x in entry["imports"]}
+            imports_by_rel[rel] = set(entry["imports"])
             if entry["dynamic"]:
                 any_dynamic = True
             hits += 1
@@ -121,6 +213,6 @@ def get_or_parse_test_imports(
             dirty = True
 
     if dirty:
-        _save_cache_atomically(cpath, cached_files)
+        _save_cache_atomically(cpath, cached_files, eng_fp, ctx_fp)
 
     return imports_by_rel, any_dynamic, {"hits": hits, "misses": misses}
