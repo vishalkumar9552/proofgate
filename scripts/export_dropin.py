@@ -262,18 +262,70 @@ _WOLFI_PY_MAP: dict[str, str] = {
 }
 
 
-def detect_dependency_plan(repo_root: Path) -> dict[str, object]:
-    """Detect lockfile-aware dependency provisioning steps and minimal Gate 2 egress hosts."""
+_SAFE_NPM_PKG_RE = re.compile(r"^(?:@[a-z0-9._-]+/)?[a-z0-9._-]+$")
+VALID_DEP_PROFILES = ("safe", "allowlist", "unsupported")
+
+
+def _detect_npm_install_script_packages(repo_root: Path) -> list[str]:
+    """Inspect package-lock.json / npm-shrinkwrap.json for packages declaring install lifecycle scripts."""
+    found: set[str] = set()
+    for lf_name in ("package-lock.json", "npm-shrinkwrap.json"):
+        lf = repo_root / lf_name
+        if not lf.is_file():
+            continue
+        try:
+            data = json.loads(lf.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        packages = data.get("packages") if isinstance(data, dict) else None
+        if isinstance(packages, dict):
+            for pkg_path, meta in packages.items():
+                if not isinstance(meta, dict) or not meta.get("hasInstallScript"):
+                    continue
+                if "node_modules/" in pkg_path:
+                    found.add(pkg_path.rsplit("node_modules/", 1)[-1])
+                elif pkg_path:
+                    found.add(pkg_path)
+    return sorted(found)
+
+
+def detect_dependency_plan(
+    repo_root: Path,
+    *,
+    dep_profile: str = "safe",
+    allow_scripts: list[str] | None = None,
+) -> dict[str, object]:
+    """Detect lockfile-aware dependency provisioning steps, explicit Node script profiles, and Go checksum verification."""
+    if dep_profile not in VALID_DEP_PROFILES:
+        raise ValueError(f"Unsupported dep_profile {dep_profile!r}; expected one of {VALID_DEP_PROFILES}.")
+
+    approved_scripts: list[str] = []
+    if allow_scripts:
+        for raw_pkg in allow_scripts:
+            pkg = raw_pkg.strip()
+            if not _SAFE_NPM_PKG_RE.match(pkg):
+                raise ValueError(f"Invalid npm package name in allow_scripts: {raw_pkg!r}")
+            if pkg not in approved_scripts:
+                approved_scripts.append(pkg)
+    if dep_profile == "allowlist" and not approved_scripts:
+        raise ValueError("dep_profile='allowlist' requires at least one approved package via --allow-script.")
+
     plan: dict[str, object] = {
+        "dep_profile": dep_profile,
+        "allow_scripts": approved_scripts,
         "python_wolfi_packages": [],
         "node_mode": "none",
+        "node_install_script_packages": [],
         "go_mode": "none",
         "gate2_setup_commands": [],
+        "gate2_env": {},
         "gate2_egress_hosts": [],
+        "inconclusive_reason": "",
         "warnings": [],
     }
     py_pkgs: set[str] = set()
     setup_cmds: list[str] = []
+    gate2_env: dict[str, str] = {}
     egress_hosts: list[str] = []
     warnings: list[str] = []
 
@@ -286,12 +338,34 @@ def detect_dependency_plan(repo_root: Path) -> dict[str, object]:
                     py_pkgs.add(wolfi_pkg)
 
     if (repo_root / "package.json").is_file():
+        script_pkgs = _detect_npm_install_script_packages(repo_root)
+        plan["node_install_script_packages"] = script_pkgs
         if (repo_root / "node_modules").is_dir():
             plan["node_mode"] = "vendored"
+        elif dep_profile == "unsupported":
+            plan["node_mode"] = "unsupported"
+            plan["inconclusive_reason"] = (
+                "BASE_ORACLE: INCONCLUSIVE — Node dependency profile is 'unsupported'; "
+                "vendor node_modules/ or explicitly allowlist required install scripts via --dep-profile allowlist."
+            )
+            warnings.append(str(plan["inconclusive_reason"]))
         elif (repo_root / "package-lock.json").is_file() or (repo_root / "npm-shrinkwrap.json").is_file():
             plan["node_mode"] = "lockfile"
             setup_cmds.append("npm ci --ignore-scripts --no-audit --no-fund")
             egress_hosts.append("registry.npmjs.org")
+            if dep_profile == "allowlist":
+                for pkg in approved_scripts:
+                    setup_cmds.append(f"npm rebuild {pkg}")
+                unapproved = [p for p in script_pkgs if p not in approved_scripts]
+                if unapproved:
+                    warnings.append(
+                        f"npm install scripts disabled for unapproved package(s): {', '.join(unapproved[:10])}."
+                    )
+            elif script_pkgs:
+                warnings.append(
+                    f"Safe default disables npm install scripts for: {', '.join(script_pkgs[:10])}. "
+                    "If native binaries are required, vendor node_modules/ or approve specific packages with --dep-profile allowlist --allow-script <pkg>."
+                )
         else:
             plan["node_mode"] = "no-lockfile"
             warnings.append(
@@ -305,22 +379,28 @@ def detect_dependency_plan(repo_root: Path) -> dict[str, object]:
         elif (repo_root / "go.sum").is_file():
             plan["go_mode"] = "lockfile"
             setup_cmds.append("go mod download")
+            setup_cmds.append("go mod verify")
+            gate2_env["GOPROXY"] = "https://proxy.golang.org,off"
+            gate2_env["GOSUMDB"] = "sum.golang.org"
             egress_hosts.extend(["proxy.golang.org", "sum.golang.org"])
         else:
             plan["go_mode"] = "stdlib"
 
     plan["python_wolfi_packages"] = sorted(py_pkgs)
     plan["gate2_setup_commands"] = setup_cmds
+    plan["gate2_env"] = gate2_env
     plan["gate2_egress_hosts"] = sorted(set(egress_hosts))
     plan["warnings"] = warnings
     return plan
 
 
 def _inject_gate2_dependency_setup(ci_text: str, dep_plan: dict[str, object]) -> str:
-    """Inject lockfile-aware setup commands into Gate 2 (proofgate-oracle) ONLY; Gate 1 stays strictly zero-egress."""
+    """Inject lockfile-aware setup commands & constrained env vars into Gate 2 (proofgate-oracle) ONLY; Gate 1 stays strictly zero-egress."""
     cmds = [str(c) for c in (dep_plan.get("gate2_setup_commands") or [])]
     hosts = [str(h) for h in (dep_plan.get("gate2_egress_hosts") or [])]
-    if not cmds:
+    env_vars = dep_plan.get("gate2_env") if isinstance(dep_plan.get("gate2_env"), dict) else {}
+    dep_profile = str(dep_plan.get("dep_profile", "safe"))
+    if not cmds and not env_vars:
         return ci_text
     marker = "  proofgate-oracle:"
     idx = ci_text.find(marker)
@@ -328,21 +408,27 @@ def _inject_gate2_dependency_setup(ci_text: str, dep_plan: dict[str, object]) ->
         return ci_text
     before = ci_text[:idx]
     after = ci_text[idx:]
-    comment_line = f"    # ProofGate lockfile-aware Gate 2 dependency provisioning (egress: {', '.join(hosts)})\n"
+    comment_line = f"    # ProofGate Gate 2 dependency provisioning (profile: {dep_profile}; egress: {', '.join(hosts)})\n"
     py_anchor = "        raise SystemExit(subprocess.call("
     py_pos = after.find(py_anchor)
     if py_pos != -1:
         py_setup = "".join(f'        subprocess.run({c!r}.split(), check=False);\n' for c in cmds)
         after = after[:py_pos] + py_setup + after[py_pos:]
         after = after.replace(marker + "\n", marker + "\n" + comment_line, 1)
-        return before + after
-    set_eu = "        set -eu\n"
-    pos = after.find(set_eu)
-    if pos != -1:
-        setup_block = "        # ProofGate lockfile-aware Gate 2 dependency provisioning (egress: " + ", ".join(hosts) + ")\n"
-        for c in cmds:
-            setup_block += f"        {c}\n"
-        after = after[: pos + len(set_eu)] + setup_block + after[pos + len(set_eu) :]
+    else:
+        set_eu = "        set -eu\n"
+        pos = after.find(set_eu)
+        if pos != -1:
+            setup_block = "        # ProofGate Gate 2 dependency provisioning (profile: " + dep_profile + "; egress: " + ", ".join(hosts) + ")\n"
+            for c in cmds:
+                setup_block += f"        {c}\n"
+            after = after[: pos + len(set_eu)] + setup_block + after[pos + len(set_eu) :]
+    if env_vars:
+        vars_anchor = "    vars:\n"
+        vpos = after.find(vars_anchor)
+        if vpos != -1:
+            env_lines = "".join(f'      {k}: "{v}"\n' for k, v in sorted(env_vars.items()))
+            after = after[: vpos + len(vars_anchor)] + env_lines + after[vpos + len(vars_anchor) :]
     return before + after
 
 def export_single_folder_dropin(
@@ -457,11 +543,13 @@ def init_repo_dropin(
     profile: str = "rollout",
     force: bool = False,
     with_deps: bool = False,
+    dep_profile: str = "safe",
+    allow_scripts: list[str] | None = None,
 ) -> dict[str, object]:
     """Initialize a target repository transactionally: snapshot touched paths and restore all on failure."""
     import tempfile as _tempfile
 
-    dep_plan = detect_dependency_plan(target_repo)
+    dep_plan = detect_dependency_plan(target_repo, dep_profile=dep_profile, allow_scripts=allow_scripts)
     packages = list(dict.fromkeys(detect_wolfi_packages(target_repo) + list(dep_plan['python_wolfi_packages'])))
     wf_meta: dict[str, str] = {}
     tracked_paths = [
@@ -620,6 +708,23 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Overwrite an existing .proofgate.yaml when switching profiles during --init.",
     )
+    parser.add_argument(
+        "--with-deps",
+        action="store_true",
+        help="Inject lockfile-aware dependency setup into Gate 2 (proofgate-oracle) only; Gate 1 stays zero-egress.",
+    )
+    parser.add_argument(
+        "--dep-profile",
+        choices=list(VALID_DEP_PROFILES),
+        default="safe",
+        help="Gate 2 Node dependency profile: 'safe' (--ignore-scripts), 'allowlist' (rebuild approved pkgs only), or 'unsupported' (INCONCLUSIVE).",
+    )
+    parser.add_argument(
+        "--allow-script",
+        action="append",
+        default=None,
+        help="Approved npm package name allowed to run `npm rebuild <pkg>` under --dep-profile allowlist (repeatable).",
+    )
     args = parser.parse_args(argv)
 
     if args.doctor:
@@ -640,7 +745,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     if args.init:
-        res = init_repo_dropin(Path(args.init).resolve(), owner=args.owner, profile=args.profile, force=args.force)
+        res = init_repo_dropin(
+            Path(args.init).resolve(),
+            owner=args.owner,
+            profile=args.profile,
+            force=args.force,
+            with_deps=args.with_deps,
+            dep_profile=args.dep_profile,
+            allow_scripts=args.allow_script,
+        )
         print(f"Initialized ProofGate drop-in in: {res['chainguard_dir']}")
         print(f"Workflow file: {res['workflow_file']}")
         if res["workflow_notice"]:

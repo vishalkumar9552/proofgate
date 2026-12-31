@@ -2382,3 +2382,101 @@ def test_v510_impacted_40_file_escalation_boundary_exact(tmp_path: Path) -> None
     (repo / "tests" / "test_m40.py").write_text("def test_40(): assert True\n", encoding="utf-8")
     sel_41 = _discover_impacted_python_tests(repo, modified_tests=[], modified_prod=["unmatched_prod.py"])
     assert len(sel_41) == 40
+
+
+def test_v5101_dep_profile_safe_detects_install_scripts_and_verifies_go_checksums(tmp_path: Path) -> None:
+    """v5.10.1: Safe profile flags npm hasInstallScript packages and enforces Go checksum verification in Gate 2 only."""
+    import importlib.util
+
+    exp_file = Path(__file__).resolve().parent.parent / "scripts" / "export_dropin.py"
+    spec = importlib.util.spec_from_file_location("export_dropin_v5101_safe", exp_file)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    repo = tmp_path / "safe-profile-repo"
+    repo.mkdir()
+    (repo / "package.json").write_text('{"name":"demo","scripts":{"test":"jest"}}\n', encoding="utf-8")
+    (repo / "package-lock.json").write_text(
+        json.dumps({"lockfileVersion": 3, "packages": {"node_modules/esbuild": {"hasInstallScript": True}}}),
+        encoding="utf-8",
+    )
+    (repo / "go.mod").write_text("module example.com/demo\ngo 1.22\n", encoding="utf-8")
+    (repo / "go.sum").write_text("example.com/x v1.0.0 h1:abc=\n", encoding="utf-8")
+
+    plan = mod.detect_dependency_plan(repo, dep_profile="safe")
+    assert plan["node_install_script_packages"] == ["esbuild"]
+    assert any("esbuild" in str(w) for w in plan["warnings"])
+    assert "go mod download" in plan["gate2_setup_commands"]
+    assert "go mod verify" in plan["gate2_setup_commands"]
+    assert plan["gate2_env"] == {"GOPROXY": "https://proxy.golang.org,off", "GOSUMDB": "sum.golang.org"}
+
+    res = mod.init_repo_dropin(repo, owner="@maint", profile="enforced", with_deps=True, dep_profile="safe")
+    ci_yaml = Path(res["workflow_file"]).read_text(encoding="utf-8")
+    gate1, gate2 = ci_yaml.split("  proofgate-oracle:", 1)
+    assert "GOPROXY" not in gate1 and "go mod verify" not in gate1
+    assert 'GOPROXY: "https://proxy.golang.org,off"' in gate2
+    assert 'GOSUMDB: "sum.golang.org"' in gate2
+    assert "go mod verify" in gate2
+
+
+def test_v5101_dep_profile_allowlist_runs_rebuild_only_for_approved_packages_and_rejects_injection(tmp_path: Path) -> None:
+    """v5.10.1: Allowlist profile runs npm rebuild only for approved packages and rejects empty or shell-injected names."""
+    import importlib.util
+    import pytest as _pytest
+
+    exp_file = Path(__file__).resolve().parent.parent / "scripts" / "export_dropin.py"
+    spec = importlib.util.spec_from_file_location("export_dropin_v5101_allow", exp_file)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    repo = tmp_path / "allow-repo"
+    repo.mkdir()
+    (repo / "package.json").write_text('{"name":"demo","scripts":{"test":"jest"}}\n', encoding="utf-8")
+    (repo / "package-lock.json").write_text(
+        json.dumps(
+            {
+                "lockfileVersion": 3,
+                "packages": {
+                    "node_modules/esbuild": {"hasInstallScript": True},
+                    "node_modules/evil-pkg": {"hasInstallScript": True},
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with _pytest.raises(ValueError, match="at least one approved package"):
+        mod.detect_dependency_plan(repo, dep_profile="allowlist", allow_scripts=[])
+
+    with _pytest.raises(ValueError, match="Invalid npm package name"):
+        mod.detect_dependency_plan(repo, dep_profile="allowlist", allow_scripts=["esbuild; rm -rf /"])
+
+    plan = mod.detect_dependency_plan(repo, dep_profile="allowlist", allow_scripts=["esbuild"])
+    assert plan["gate2_setup_commands"] == [
+        "npm ci --ignore-scripts --no-audit --no-fund",
+        "npm rebuild esbuild",
+    ]
+    assert any("evil-pkg" in str(w) for w in plan["warnings"])
+
+
+def test_v5101_dep_profile_unsupported_skips_npm_and_emits_inconclusive_reason(tmp_path: Path) -> None:
+    """v5.10.1: Unsupported profile injects zero npm commands and records an actionable INCONCLUSIVE reason."""
+    import importlib.util
+
+    exp_file = Path(__file__).resolve().parent.parent / "scripts" / "export_dropin.py"
+    spec = importlib.util.spec_from_file_location("export_dropin_v5101_unsup", exp_file)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    repo = tmp_path / "unsup-repo"
+    repo.mkdir()
+    (repo / "package.json").write_text('{"name":"demo","scripts":{"test":"jest"}}\n', encoding="utf-8")
+    (repo / "package-lock.json").write_text('{"lockfileVersion":3}\n', encoding="utf-8")
+
+    plan = mod.detect_dependency_plan(repo, dep_profile="unsupported")
+    assert plan["node_mode"] == "unsupported"
+    assert plan["gate2_setup_commands"] == []
+    assert "INCONCLUSIVE" in str(plan["inconclusive_reason"])
