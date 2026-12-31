@@ -344,7 +344,8 @@ def test_reporter_escaping_sorting_caps_and_truncation() -> None:
     # JSON output is valid and carries policy + version
     parsed = json.loads(render_json_output(report))
     assert parsed["policy"] == "evidence"
-    assert parsed["version"] == "2.0.0"
+    from models import PROOFGATE_VERSION
+    assert parsed["version"] == PROOFGATE_VERSION
 
 
 
@@ -1945,7 +1946,8 @@ def test_v572_tier2_non_python_static_warnings_labeled_advisory_while_hard_block
     assert "[Tier 2 advisory — Gate 2 authoritative] Focused test filter (.only)" not in rendered
 
     sarif = _json.loads(render_sarif_output(report))
-    assert sarif["runs"][0]["tool"]["driver"]["version"] == "5.7.2"
+    from models import PROOFGATE_VERSION
+    assert sarif["runs"][0]["tool"]["driver"]["version"] == PROOFGATE_VERSION
     tiers_by_key = {
         (r["ruleId"], r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]): r["properties"]["analysis_tier"]
         for r in sarif["runs"][0]["results"]
@@ -2046,3 +2048,128 @@ def test_v574_src_layout_examples_skip_and_base_trace_baseline(tmp_path: Path) -
     res, _ = run_base_oracle_replay(repo, base_sha, changed, oracle_scope="full")
     assert res.verdict == "WARN_NO_REGRESSION", f"Unexpected verdict: {res.verdict} ({res.reason})"
     assert res.tests_executed == 1
+
+
+def test_v580_root_proofgate_yaml_enforced_and_prod_only_polyglot_plans(tmp_path: Path) -> None:
+    """v5.8.0 P1: Root .proofgate.yaml enforces impacted + fail_on_inconclusive + block_test_only_deletions, and prod-only Python/JS/Go trigger plans."""
+    from proofgate import _parse_proofgate_yaml as parse_proofgate_config
+    from oracle import _build_execution_plan
+
+    root_cfg_path = Path(__file__).resolve().parent.parent / ".proofgate.yaml"
+    assert root_cfg_path.is_file(), "Root .proofgate.yaml must exist"
+    policy, _ignore, fail_on_inc, oracle_scope, block_del = parse_proofgate_config(root_cfg_path.read_text(encoding="utf-8"))
+    assert policy == "evidence"
+    assert oracle_scope == "impacted"
+    assert fail_on_inc is True
+    assert block_del is True
+
+    # Polyglot prod-only edits under impacted scope schedule all 3 language adapters
+    repo = tmp_path / "polyglot"
+    (repo / "tests").mkdir(parents=True)
+    (repo / "calc.py").write_text("def f(): return 1\n", encoding="utf-8")
+    (repo / "tests" / "test_calc.py").write_text("from calc import f\ndef test_f(): assert f() == 1\n", encoding="utf-8")
+    (repo / "app.js").write_text("export const x = 1;\n", encoding="utf-8")
+    (repo / "package.json").write_text('{"scripts":{"test":"jest"}}\n', encoding="utf-8")
+    (repo / "svc.go").write_text("package main\n", encoding="utf-8")
+    (repo / "go.mod").write_text("module demo\n", encoding="utf-8")
+
+    plan = _build_execution_plan(
+        repo,
+        modified_tests=[],
+        oracle_scope="impacted",
+        modified_prod=["calc.py", "app.js", "svc.go"],
+    )
+    runners = {p[0] for p in plan}
+    assert any(r in runners for r in ("pytest", "unittest", "pytest-missing"))
+    assert any(r in runners for r in ("npm", "js-missing", "js-no-tests"))
+    assert any(r in runners for r in ("go", "go-missing", "go-no-tests"))
+
+
+def test_v580_test_only_pg003_pg004_pg006_stay_error_under_enforced_policy() -> None:
+    """v5.8.0 P1: Unapproved test-only PG003/PG004/PG006 stay ERROR when block_test_only_deletions=True and oracle is NOT_APPLICABLE."""
+    from models import Finding, GateStatus, OracleResult, Severity
+    from verdict import ReplayVerdict
+    from proofgate import _apply_evidence_gate_policy
+
+    findings = [
+        Finding(rule_id="PG003", severity=Severity.ERROR.value, file="tests/test_a.py", line=10, symbol="test_a", message="Assertion weakened", forbidden_action="", required_fix=""),
+        Finding(rule_id="PG004", severity=Severity.ERROR.value, file="tests/test_a.py", line=15, symbol="test_a", message="Swallowed exception", forbidden_action="", required_fix=""),
+        Finding(rule_id="PG006", severity=Severity.ERROR.value, file="tests/test_a.py", line=20, symbol="test_a", message="Internal SUT mocked", forbidden_action="", required_fix=""),
+    ]
+    oracle_na = OracleResult(status=GateStatus.SKIPPED, verdict=ReplayVerdict.NOT_APPLICABLE.value, reason="test-only PR")
+    _apply_evidence_gate_policy(findings, "full", oracle_na, block_test_only_deletions=True)
+    for f in findings:
+        assert f.severity == Severity.ERROR.value, f"{f.rule_id} must stay ERROR in test-only enforced mode"
+        assert "SECURITY-ENFORCED" in f.message
+
+
+def test_v580_streaming_bounded_runner_aborts_large_stream_with_output_limit_exceeded(tmp_path: Path) -> None:
+    """v5.8.0 P2: Streaming _run_subprocess_bounded kills noisy children exceeding byte budget and strictly caps output."""
+    import os as _os
+    import pytest as _pytest
+    from oracle import OutputLimitExceeded, _cap_output, _run_subprocess_bounded
+
+    capped = _cap_output("x" * 1000, limit=100)
+    assert len(capped) <= 100
+
+    with _pytest.raises(OutputLimitExceeded, match="OUTPUT_LIMIT_EXCEEDED"):
+        _run_subprocess_bounded(
+            [sys.executable, "-c", "import sys\nfor _ in range(2000):\n    sys.stdout.write('A' * 8192)\n    sys.stdout.flush()\n"],
+            cwd=tmp_path,
+            env=dict(_os.environ),
+            timeout=15,
+            max_bytes_per_stream=32_768,
+            hard_abort_bytes=262_144,
+        )
+
+
+def test_v580_single_authoritative_version_across_engine_sarif_report_and_api() -> None:
+    """v5.8.0 P2: One authoritative __version__ across __init__.py, GateReport, SARIF, Playground API, and README."""
+    import json as _json
+    from models import PROOFGATE_VERSION, GateReport, GateStatus
+    from reporter import render_sarif_output
+
+    root = Path(__file__).resolve().parent.parent
+    init_text = (root / ".proofgate" / "__init__.py").read_text(encoding="utf-8")
+    assert f'__version__ = "{PROOFGATE_VERSION}"' in init_text
+
+    report = GateReport(status=GateStatus.PASSED, base_revision="abc1234567890")
+    assert report.version == PROOFGATE_VERSION
+
+    sarif = _json.loads(render_sarif_output(report))
+    assert sarif["runs"][0]["tool"]["driver"]["version"] == PROOFGATE_VERSION
+
+    api_text = (root / "playground" / "api" / "main.py").read_text(encoding="utf-8")
+    assert "PROOFGATE_VERSION" in api_text
+
+    readme_text = (root / "README.md").read_text(encoding="utf-8")
+    assert f"v{PROOFGATE_VERSION}" in readme_text
+
+
+def test_v580_init_repo_dropin_rolls_back_all_files_on_mid_install_failure(tmp_path: Path, monkeypatch) -> None:
+    """v5.8.0 P2: init_repo_dropin restores all touched files cleanly if a later step fails."""
+    import importlib.util
+
+    exp_file = Path(__file__).resolve().parent.parent / "scripts" / "export_dropin.py"
+    spec = importlib.util.spec_from_file_location("export_dropin_tx_mod", exp_file)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    repo = tmp_path / "tx-repo"
+    (repo / ".github").mkdir(parents=True)
+    orig_co = "* @original-owner\n"
+    (repo / ".github" / "CODEOWNERS").write_text(orig_co, encoding="utf-8")
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("simulated disk full during profile write")
+
+    monkeypatch.setattr(mod, "_write_profile_yaml", _boom)
+
+    import pytest as _pytest
+    with _pytest.raises(RuntimeError, match="simulated disk full"):
+        mod.init_repo_dropin(repo, owner="@new-owner", profile="enforced")
+
+    assert not (repo / ".chainguard").exists(), ".chainguard/ should be rolled back"
+    assert not (repo / ".proofgate.yaml").exists(), ".proofgate.yaml should not be left behind"
+    assert (repo / ".github" / "CODEOWNERS").read_text(encoding="utf-8") == orig_co

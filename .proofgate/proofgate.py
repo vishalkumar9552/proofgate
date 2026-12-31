@@ -119,9 +119,15 @@ def _apply_evidence_gate_policy(
             continue
         if _is_always_hard_block(f):
             continue
-        if test_only_not_applicable and f.rule_id in {RuleCode.PG001.value, RuleCode.PG002.value}:
+        if test_only_not_applicable and f.rule_id in {
+            RuleCode.PG001.value,
+            RuleCode.PG002.value,
+            RuleCode.PG003.value,
+            RuleCode.PG004.value,
+            RuleCode.PG006.value,
+        }:
             f.message = (
-                "[SECURITY-ENFORCED: Test-only deletion/skip requires hash-pinned .proofgate-approvals.json] "
+                "[SECURITY-ENFORCED: Test-only integrity weakening requires hash-pinned .proofgate-approvals.json] "
                 + f.message
             )
             continue

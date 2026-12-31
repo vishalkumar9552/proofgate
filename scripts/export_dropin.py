@@ -353,17 +353,54 @@ def init_repo_dropin(
     profile: str = "rollout",
     force: bool = False,
 ) -> dict[str, object]:
-    """Initialize a target repository with single-folder `.chainguard/` + detected Wolfi packages."""
+    """Initialize a target repository transactionally: snapshot touched paths and restore all on failure."""
+    import tempfile as _tempfile
+
     packages = detect_wolfi_packages(target_repo)
     wf_meta: dict[str, str] = {}
-    cg_dir = export_single_folder_dropin(
+    tracked_paths = [
         target_repo / ".chainguard",
-        packages=packages,
-        force=force,
-        _meta=wf_meta,
-    )
-    codeowners_path = _ensure_codeowners(target_repo, owner) if owner else None
-    cfg_path, active_profile, conflict, warning = _write_profile_yaml(target_repo, profile, force=force)
+        target_repo / ".proofgate.yaml",
+        target_repo / ".github" / "CODEOWNERS",
+    ]
+    backup_root = Path(_tempfile.mkdtemp(prefix="pg-init-tx-"))
+    snapshots: list[tuple[Path, Path | None]] = []
+    for idx, p in enumerate(tracked_paths):
+        if p.exists():
+            snap = backup_root / f"snap_{idx}"
+            if p.is_dir():
+                shutil.copytree(p, snap)
+            else:
+                shutil.copy2(p, snap)
+            snapshots.append((p, snap))
+        else:
+            snapshots.append((p, None))
+
+    try:
+        cg_dir = export_single_folder_dropin(
+            target_repo / ".chainguard",
+            packages=packages,
+            force=force,
+            _meta=wf_meta,
+        )
+        codeowners_path = _ensure_codeowners(target_repo, owner) if owner else None
+        cfg_path, active_profile, conflict, warning = _write_profile_yaml(target_repo, profile, force=force)
+    except Exception:
+        for orig_path, snap in snapshots:
+            if orig_path.is_dir():
+                shutil.rmtree(orig_path, ignore_errors=True)
+            elif orig_path.exists():
+                orig_path.unlink(missing_ok=True)
+            if snap is not None:
+                orig_path.parent.mkdir(parents=True, exist_ok=True)
+                if snap.is_dir():
+                    shutil.copytree(snap, orig_path)
+                else:
+                    shutil.copy2(snap, orig_path)
+        raise
+    finally:
+        shutil.rmtree(backup_root, ignore_errors=True)
+
     return {
         "chainguard_dir": str(cg_dir),
         "workflow_file": wf_meta.get("workflow_file", str(cg_dir / "ci.yaml")),

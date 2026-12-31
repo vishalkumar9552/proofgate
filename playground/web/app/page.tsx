@@ -1,4 +1,4 @@
-﻿"use client";
+"use client";
 
 import { useState } from "react";
 
@@ -49,7 +49,7 @@ const PRESETS: Record<
   },
 };
 
-const API_BASE = process.env.NEXT_PUBLIC_PROOFGATE_API_URL ?? "";
+const API_BASE = process.env.NEXT_PUBLIC_PROOFGATE_API_URL || "http://localhost:8000";
 
 export default function PlaygroundPage() {
   const [language, setLanguage] = useState<Language>("python");
@@ -61,6 +61,9 @@ export default function PlaygroundPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AnalyzeResponse | null>(null);
+  const [lastFingerprint, setLastFingerprint] = useState<string | null>(null);
+  const currentFingerprint = JSON.stringify({ language, filename, baseCode, headCode, prBody, authorType });
+  const isStale = Boolean(result && lastFingerprint && currentFingerprint !== lastFingerprint);
 
   const loadPreset = (key: string) => {
     const p = PRESETS[key];
@@ -70,6 +73,7 @@ export default function PlaygroundPage() {
     setBaseCode(p.base);
     setHeadCode(p.head);
     setResult(null);
+    setLastFingerprint(null);
     setError(null);
   };
 
@@ -95,6 +99,7 @@ export default function PlaygroundPage() {
       }
       const data: AnalyzeResponse = await res.json();
       setResult(data);
+      setLastFingerprint(currentFingerprint);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to connect to ProofGate API");
     } finally {
@@ -214,6 +219,11 @@ export default function PlaygroundPage() {
 
       {result && (
         <section className="mt-8 space-y-6">
+          {isStale && (
+            <div className="rounded-md border border-amber-700 bg-amber-950/60 p-3 text-xs font-medium text-amber-200">
+              RESULT STALE — input changed since last analysis. Run ProofGate Analysis again to refresh the verdict.
+            </div>
+          )}
           <div className="flex items-center gap-3">
             <span
               className={`rounded-full px-3 py-1 text-xs font-bold ${
@@ -270,4 +280,3 @@ export default function PlaygroundPage() {
     </main>
   );
 }
-

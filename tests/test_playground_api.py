@@ -23,7 +23,8 @@ client = TestClient(app)
 def test_health_endpoint() -> None:
     res = client.get("/api/health")
     assert res.status_code == 200
-    assert res.json() == {"status": "ok", "version": "1.0.0"}
+    from models import PROOFGATE_VERSION
+    assert res.json() == {"status": "ok", "version": PROOFGATE_VERSION}
 
 
 def test_analyze_catches_weakened_python_assertion() -> None:

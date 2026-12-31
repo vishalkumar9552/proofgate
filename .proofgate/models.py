@@ -6,6 +6,11 @@ from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any
 
+try:
+    from __init__ import __version__ as PROOFGATE_VERSION
+except ImportError:
+    PROOFGATE_VERSION = "5.8.0"
+
 
 class RuleCode(str, Enum):
     PG001 = "PG001"  # Deleted test functions or reduced test count
@@ -111,7 +116,7 @@ class GateReport:
     files_scanned: int = 0
     analysis_error: str = ""
     policy: str = "strict"
-    version: str = "2.0.0"
+    version: str = PROOFGATE_VERSION
 
     @property
     def error_count(self) -> int:

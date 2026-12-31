@@ -2,7 +2,7 @@
 
 **Built for [Checkmate: The AI Security Hackathon](https://www.wemakedevs.org/hackathons/checkmate) (WeMakeDevs × Chainguard, Track 02 — *The Rook: Keep Your Agent in Check* + Firedrill Side Track).**
 
-Coding agents routinely "make CI green" by weakening assertions, deleting or skipping tests, monkeypatching test runners, or editing CI/agent configs instead of fixing broken production code. **ProofGate (v5.7.4)** is a deterministic, zero-API-key, zero-`pip`-dependency **Chainguard Check** written in pure Python 3.13 stdlib that proves whether a PR actually hid a behavioral regression—using **isolated `git worktree` two-tree Base-Oracle Replay**, a **`close_fds=True` `python3 -P` supervisor (zero inherited reporting FDs and zero signing keys in the child process)**, **full canonical base-test inventories**, and **3-level replay scope (`targeted | impacted | full`)**—and returns a secret-redacted **JSON Agent Repair Contract** (with ready-to-apply `restore_test_diff` and `changed_prod_hunks`) plus **SARIF 2.1.0** output.
+Coding agents routinely "make CI green" by weakening assertions, deleting or skipping tests, monkeypatching test runners, or editing CI/agent configs instead of fixing broken production code. **ProofGate (v5.8.0)** is a deterministic, zero-API-key, zero-`pip`-dependency **Chainguard Check** written in pure Python 3.13 stdlib that proves whether a PR actually hid a behavioral regression—using **isolated `git worktree` two-tree Base-Oracle Replay**, a **`close_fds=True` `python3 -P` supervisor (zero inherited reporting FDs and zero signing keys in the child process)**, **full canonical base-test inventories**, and **3-level replay scope (`targeted | impacted | full`)**—and returns a secret-redacted **JSON Agent Repair Contract** (with ready-to-apply `restore_test_diff` and `changed_prod_hunks`) plus **SARIF 2.1.0** output.
 
 ---
 
@@ -187,7 +187,7 @@ ProofGate does **not** claim cryptographic attestation of in-process Python test
 
 ## Verified Local & Live Evidence
 
-- **Unit & Adversarial Suite:** `pytest tests/ -v` — **113 passed** (including v5.7 zero-file stdin collector / no-`_report_path`/no-mutable-`_records` frame test, non-overlapping `base_tree` teardown + SHA-256 `base_confirm` isolation test, `SAFE_ENV` secret-stripping test, explicit `X/Y` coverage disclosure test, unmistakable rollout banner test, and atomic transactional engine-install rollback test, plus all v5.6–v5.2 adversarial tests).
+- **Unit & Adversarial Suite:** `pytest tests/ -v` — **118 passed** (including v5.7 zero-file stdin collector / no-`_report_path`/no-mutable-`_records` frame test, non-overlapping `base_tree` teardown + SHA-256 `base_confirm` isolation test, `SAFE_ENV` secret-stripping test, explicit `X/Y` coverage disclosure test, unmistakable rollout banner test, and atomic transactional engine-install rollback test, plus all v5.6–v5.2 adversarial tests).
 - **Gate 2 Wall-Clock Latency (`python3 benchmarks/bench_gate2_latency.py`):**
   - **Self-hosted suite:** `targeted` **1.61s**, `impacted` **1.66s**, `full` **91.36s** (fail-closed 90s cap) on Linux; `targeted` **2.84s**, `impacted` **2.67s**, `full` **91.21s** on Windows.
   - **External OSS repositories (measured live on Windows Python 3.13.5 via `--repo <owner/repo> --markdown`):**

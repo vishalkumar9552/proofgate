@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 
-from models import Finding, GateReport, GateStatus, Severity
+from models import PROOFGATE_VERSION, Finding, GateReport, GateStatus, Severity
 
 MAX_ANNOTATIONS = 30
 MAX_SUMMARY_BYTES = 46_000  # Stay safely under GitHub's ~53 KiB check summary cap
@@ -269,7 +269,7 @@ def render_sarif_output(report: GateReport) -> str:
                 "tool": {
                     "driver": {
                         "name": "ProofGate",
-                        "version": "5.7.2",
+                        "version": PROOFGATE_VERSION,
                         "informationUri": "https://github.com/vishalkumar9552/proofgate",
                         "rules": list(seen_rules.values()),
                     }

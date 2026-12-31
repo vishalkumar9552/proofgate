@@ -31,6 +31,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 from git_diff import ChangedFile
@@ -1025,10 +1026,33 @@ def _normalize_observed_test_triple(tid: str, file_hint: str) -> tuple[str, str,
     return (norm_file, cls_part, func_part)
 
 
+MAX_STREAM_HARD_ABORT_BYTES = 4_000_000  # Kill child process group if a stream exceeds 4 MB
+
+
+class OutputLimitExceeded(RuntimeError):
+    """Raised when a child test process exceeds the streaming output byte budget."""
+
+
 def _cap_output(text: str, limit: int = MAX_RUNNER_OUTPUT_CHARS) -> str:
     if len(text) <= limit:
         return text
-    return "... [output truncated] ...\n" + text[-limit:]
+    prefix = "... [output truncated] ...\n"
+    if limit <= len(prefix):
+        return text[-limit:]
+    return prefix + text[-(limit - len(prefix)):]
+
+
+def _kill_process_group(proc: subprocess.Popen[bytes]) -> None:
+    if os.name == "posix":
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    else:
+        try:
+            proc.kill()
+        except OSError:
+            pass
 
 
 def _run_subprocess_bounded(
@@ -1038,8 +1062,10 @@ def _run_subprocess_bounded(
     env: dict[str, str],
     input_text: str | None = None,
     timeout: int = ORACLE_TIMEOUT_SECONDS,
+    max_bytes_per_stream: int = MAX_RUNNER_OUTPUT_CHARS,
+    hard_abort_bytes: int = MAX_STREAM_HARD_ABORT_BYTES,
 ) -> tuple[int, str, str]:
-    """Run a child process in its own session, kill its process group on timeout, and bound output."""
+    """Run a child in its own session, stream stdout/stderr in bounded chunks, and kill process group on timeout or overflow."""
     proc = subprocess.Popen(
         cmd,
         cwd=str(cwd),
@@ -1047,28 +1073,80 @@ def _run_subprocess_bounded(
         stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
         close_fds=True,
         start_new_session=(os.name == "posix"),
     )
-    try:
-        stdout, stderr = proc.communicate(input=input_text, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        if os.name == "posix":
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-        else:
-            proc.kill()
+
+    if input_text is not None and proc.stdin is not None:
         try:
-            proc.communicate(timeout=5)
+            proc.stdin.write(input_text.encode("utf-8"))
+            proc.stdin.close()
+        except OSError:
+            pass
+
+    abort_event = threading.Event()
+    overflow_stream: list[str] = []
+
+    def _drain(stream_name: str, pipe: object, out_box: list[bytes]) -> None:
+        buf = bytearray()
+        total_read = 0
+        read_fn = getattr(pipe, "read", None)
+        if read_fn is None:
+            out_box.append(b"")
+            return
+        try:
+            while True:
+                chunk = read_fn(8192)
+                if not chunk:
+                    break
+                total_read += len(chunk)
+                if total_read > hard_abort_bytes:
+                    overflow_stream.append(f"{stream_name}>{hard_abort_bytes}B")
+                    abort_event.set()
+                    _kill_process_group(proc)
+                    break
+                buf.extend(chunk)
+                if len(buf) > max_bytes_per_stream:
+                    del buf[: len(buf) - max_bytes_per_stream]
+        except OSError:
+            pass
+        finally:
+            try:
+                getattr(pipe, "close")()
+            except Exception:
+                pass
+            out_box.append(bytes(buf))
+
+    out_box: list[bytes] = []
+    err_box: list[bytes] = []
+    t_out = threading.Thread(target=_drain, args=("stdout", proc.stdout, out_box), daemon=True)
+    t_err = threading.Thread(target=_drain, args=("stderr", proc.stderr, err_box), daemon=True)
+    t_out.start()
+    t_err.start()
+
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_process_group(proc)
+        t_out.join(timeout=2)
+        t_err.join(timeout=2)
+        try:
+            proc.wait(timeout=5)
         except Exception:
             pass
         raise
-    return proc.returncode, stdout or "", _cap_output(stderr or "")
+
+    t_out.join(timeout=5)
+    t_err.join(timeout=5)
+
+    if abort_event.is_set():
+        raise OutputLimitExceeded(
+            f"OUTPUT_LIMIT_EXCEEDED: child exceeded hard output budget ({', '.join(overflow_stream)})."
+        )
+
+    out_text = _cap_output((out_box[0] if out_box else b"").decode("utf-8", errors="replace"), max_bytes_per_stream)
+    err_text = _cap_output((err_box[0] if err_box else b"").decode("utf-8", errors="replace"), max_bytes_per_stream)
+    return proc.returncode, out_text, err_text
 
 
 def _run_python_nonce_collector(
@@ -1581,7 +1659,7 @@ def _run_multi_adapter_plan(
             b_rc, b_out, b_outcomes, b_done, _, b_exec, b_pass, b_fail = _run_single_tree(
                 base_tree, scratch_dir, f"base_{idx}", runner_name, runner_arg, primary_test
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except (OSError, subprocess.TimeoutExpired, OutputLimitExceeded) as exc:
             any_inconclusive = True
             reasons.append(f"{runner_name}: base error ({exc})")
             continue
@@ -1595,7 +1673,7 @@ def _run_multi_adapter_plan(
             h_rc, h_out, h_outcomes, h_done, h_tampered, h_exec, h_pass, h_fail = _run_single_tree(
                 head_tree, scratch_dir, f"head_{idx}", runner_name, runner_arg, primary_test
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except (OSError, subprocess.TimeoutExpired, OutputLimitExceeded) as exc:
             any_inconclusive = True
             reasons.append(f"{runner_name}: head error ({exc})")
             continue
@@ -1801,7 +1879,7 @@ def run_base_oracle_replay(
                 base_exec, base_pass, base_fail = _parse_runner_counts(runner_name, base_out)
                 base_outcomes = {}
                 base_completed = True
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except (OSError, subprocess.TimeoutExpired, OutputLimitExceeded) as exc:
             return (
                 OracleResult(
                     status=GateStatus.SKIPPED,
@@ -1889,7 +1967,7 @@ def run_base_oracle_replay(
                 head_outcomes = {}
                 head_completed = True
                 head_tampered = []
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except (OSError, subprocess.TimeoutExpired, OutputLimitExceeded) as exc:
             return (
                 OracleResult(
                     status=GateStatus.SKIPPED,

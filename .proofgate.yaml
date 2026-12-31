@@ -1,0 +1,5 @@
+# ProofGate enforced production policy for this repository
+policy: evidence
+oracle_scope: impacted
+fail_on_inconclusive: true
+block_test_only_deletions: true

@@ -13,11 +13,12 @@ from pydantic import BaseModel, Field
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT / ".proofgate"))
 
+from models import PROOFGATE_VERSION  # noqa: E402
 from proofgate import analyze_single_snippet  # noqa: E402
 
 app = FastAPI(
     title="ProofGate Playground API",
-    version="1.0.0",
+    version=PROOFGATE_VERSION,
     description="Optional Firedrill side-track HTTP interface wrapping ProofGate's deterministic analyzer.",
 )
 
@@ -41,7 +42,7 @@ class AnalyzeRequest(BaseModel):
 
 @app.get("/api/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "version": "1.0.0"}
+    return {"status": "ok", "version": PROOFGATE_VERSION}
 
 
 @app.post("/api/analyze")
