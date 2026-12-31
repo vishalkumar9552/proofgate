@@ -1,0 +1,66 @@
+{
+  "scales": [
+    {
+      "num_test_files": 100,
+      "gen_ms": 465.0,
+      "cold_ms": 393.6,
+      "warm_ms": 112.8,
+      "incremental_1file_ms": 131.7,
+      "dynamic_escalation_ms": 116.5,
+      "warm_speedup_x": 3.49,
+      "cache_size_kb": 19.38,
+      "targeted_selection_ok": true,
+      "shared_fanout_count": 5,
+      "orphan_escalation_count": 40,
+      "dynamic_escalation_count": 1,
+      "escalation_cap": 40,
+      "escalation_bounded_ok": true,
+      "manifest_invalidated_ok": true
+    },
+    {
+      "num_test_files": 300,
+      "gen_ms": 984.1,
+      "cold_ms": 1011.7,
+      "warm_ms": 256.3,
+      "incremental_1file_ms": 274.3,
+      "dynamic_escalation_ms": 276.5,
+      "warm_speedup_x": 3.95,
+      "cache_size_kb": 57.46,
+      "targeted_selection_ok": true,
+      "shared_fanout_count": 5,
+      "orphan_escalation_count": 40,
+      "dynamic_escalation_count": 1,
+      "escalation_cap": 40,
+      "escalation_bounded_ok": true,
+      "manifest_invalidated_ok": true
+    },
+    {
+      "num_test_files": 600,
+      "gen_ms": 3908.8,
+      "cold_ms": 3498.2,
+      "warm_ms": 609.9,
+      "incremental_1file_ms": 645.7,
+      "dynamic_escalation_ms": 614.5,
+      "warm_speedup_x": 5.74,
+      "cache_size_kb": 114.59,
+      "targeted_selection_ok": true,
+      "shared_fanout_count": 5,
+      "orphan_escalation_count": 40,
+      "dynamic_escalation_count": 1,
+      "escalation_cap": 40,
+      "escalation_bounded_ok": true,
+      "manifest_invalidated_ok": true
+    }
+  ],
+  "e2e": {
+    "num_test_files": 500,
+    "status": "FAILED",
+    "verdict": "BLOCK_REGRESSION",
+    "tests_executed": 1,
+    "failed_tests": [
+      "tests/test_svc_0042.py::test_compute_42"
+    ],
+    "elapsed_ms": 31511.4,
+    "blocked_cleanly": true
+  }
+}

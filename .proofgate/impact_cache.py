@@ -26,9 +26,9 @@ from pathlib import Path
 try:
     from __init__ import PROOFGATE_VERSION
 except ImportError:  # pragma: no cover
-    PROOFGATE_VERSION = "5.12.0"
+    PROOFGATE_VERSION = "5.13.0"
 
-CACHE_SCHEMA_VERSION = 3
+CACHE_SCHEMA_VERSION = 4
 
 _CONTEXT_MANIFESTS = (
     # ProofGate & Python
@@ -117,12 +117,12 @@ def _extract_imports_and_dynamic(source: str, filename: str) -> tuple[list[str],
         if isinstance(node, ast.Import):
             for alias in node.names:
                 imported.add(alias.name)
-                imported.add(alias.name.split(".")[0])
         elif isinstance(node, ast.ImportFrom):
             if node.module:
                 imported.add(node.module)
-                imported.add(node.module.split(".")[0])
-                imported.add(node.module.split(".")[-1])
+                for alias in node.names:
+                    if alias.name and alias.name != "*":
+                        imported.add(f"{node.module}.{alias.name}")
     return sorted(imported), dynamic
 
 

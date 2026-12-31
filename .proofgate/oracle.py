@@ -532,15 +532,14 @@ def _discover_impacted_python_tests(
             continue
         posix = prod_rel.replace("\\", "/")
         keys: set[str] = set()
-        stem = Path(posix).stem
-        if stem and stem != "__init__":
-            keys.add(stem)
         dotted = posix[:-3].replace("/", ".")
+        if dotted.endswith(".__init__"):
+            dotted = dotted[: -len(".__init__")]
         if dotted:
             keys.add(dotted)
-            for part in dotted.split("."):
-                if part and part not in {"src", "lib", "app", "__init__"}:
-                    keys.add(part)
+            parts = dotted.split(".")
+            if len(parts) > 1 and parts[0] in {"src", "lib", "app"}:
+                keys.add(".".join(parts[1:]))
         if keys:
             prod_mod_groups[posix] = keys
 

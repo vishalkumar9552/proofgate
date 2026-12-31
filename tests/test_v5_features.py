@@ -2767,3 +2767,57 @@ def test_v5120_expanded_benchmark_corpus_structure_and_balance():
     assert len(clean) >= 100
     assert {c.language for c in EXPANDED_BENCHMARK_CASES} == {"python", "javascript", "go"}
     assert len({c.case_id for c in EXPANDED_BENCHMARK_CASES}) == len(EXPANDED_BENCHMARK_CASES)
+
+
+def test_v5130_monorepo_500_files_exact_namespace_isolation_and_cache_scaling(tmp_path):
+    """v5.13.0: 500-file monorepo selects only directly importing tests (no shared namespace blowup) and hits warm cache."""
+    import sys as _sys
+    bench_dir = str(Path(__file__).resolve().parent.parent / "benchmarks")
+    if bench_dir not in _sys.path:
+        _sys.path.insert(0, bench_dir)
+    from bench_monorepo_stress import _create_monorepo
+    from impact_cache import get_or_parse_test_imports
+    from oracle import _discover_impacted_python_tests
+
+    _create_monorepo(tmp_path, 500)
+    cache_path = tmp_path / ".pg-cache.json"
+
+    sel_single = _discover_impacted_python_tests(tmp_path, [], ["packages/svc_0042/logic.py"], cache_path=cache_path)
+    assert sel_single == ["tests/test_svc_0042.py"]
+
+    sel_shared = _discover_impacted_python_tests(tmp_path, [], ["packages/shared_core/math_util.py"], cache_path=cache_path)
+    assert len(sel_shared) == 5
+
+    all_tests = sorted(p.relative_to(tmp_path).as_posix() for p in (tmp_path / "tests").glob("test_*.py"))
+    assert len(all_tests) == 500
+    _, any_dyn, stats = get_or_parse_test_imports(tmp_path, all_tests, cache_path=cache_path)
+    assert any_dyn is False
+    # Context fingerprint differs from oracle_scope-pinned call above, so a second call with same args must hit 500/500
+    _, any_dyn2, stats2 = get_or_parse_test_imports(tmp_path, all_tests, cache_path=cache_path)
+    assert any_dyn2 is False
+    assert stats2["hits"] == 500
+    assert stats2["misses"] == 0
+
+
+def test_v5130_monorepo_500_files_escalation_cap_and_manifest_invalidation(tmp_path):
+    """v5.13.0: 500-file monorepo caps unreferenced-prod escalation at 40 files and invalidates all 500 on manifest edit."""
+    import sys as _sys
+    bench_dir = str(Path(__file__).resolve().parent.parent / "benchmarks")
+    if bench_dir not in _sys.path:
+        _sys.path.insert(0, bench_dir)
+    from bench_monorepo_stress import _create_monorepo
+    from impact_cache import get_or_parse_test_imports
+    from oracle import MAX_IMPACTED_FULL_ESCALATION_FILES, _discover_impacted_python_tests
+
+    _create_monorepo(tmp_path, 500)
+    cache_path = tmp_path / ".pg-cache.json"
+
+    esc = _discover_impacted_python_tests(tmp_path, [], ["packages/orphan_mod/helper.py"], cache_path=cache_path)
+    assert len(esc) == MAX_IMPACTED_FULL_ESCALATION_FILES == 40
+
+    all_tests = sorted(p.relative_to(tmp_path).as_posix() for p in (tmp_path / "tests").glob("test_*.py"))
+    get_or_parse_test_imports(tmp_path, all_tests, cache_path=cache_path)
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "monorepo-stress"\nversion = "0.9.0"\n', encoding="utf-8")
+    _, _, stats_after = get_or_parse_test_imports(tmp_path, all_tests, cache_path=cache_path)
+    assert stats_after["hits"] == 0
+    assert stats_after["misses"] == 500
