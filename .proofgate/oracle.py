@@ -1379,8 +1379,13 @@ def _run_python_nonce_collector(
 
 def _run_generic_in_tree(work_copy: Path, cmd: list[str]) -> tuple[int, str]:
     env = _build_safe_child_env()
+    exec_cmd = list(cmd)
+    if exec_cmd and not os.path.isabs(exec_cmd[0]):
+        resolved = shutil.which(exec_cmd[0], path=env.get("PATH"))
+        if resolved:
+            exec_cmd[0] = resolved
     rc, out, err = _run_subprocess_bounded(
-        cmd,
+        exec_cmd,
         cwd=work_copy,
         env=env,
         timeout=ORACLE_TIMEOUT_SECONDS,
