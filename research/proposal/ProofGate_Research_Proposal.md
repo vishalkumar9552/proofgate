@@ -1,7 +1,7 @@
 # Research Proposal: Benchmarking Independent Verification and Reliability of Autonomous Coding Agents
 
 **Applicant:** Vishal Kumar (B.Tech. CSE, IET Lucknow; coursework at IIT Madras)  
-**Repository & Artifact:** `https://github.com/vishalkumar9552/proofgate` (`v5.14.1`, commit `274e662`, 143 automated tests, pure Python 3.13 stdlib)
+**Repository & Artifact:** `https://github.com/vishalkumar9552/proofgate` (`v5.14.1` on `main`, verified from commit `42bb7ab+`, 143 automated tests, pure Python 3.13 stdlib)
 
 ---
 
@@ -25,10 +25,10 @@ We hypothesize that separating **untrusted PR-head pass signals** from **trusted
 
 All datasets, raw outputs, statistical scripts (`research/analysis/statistical_analysis.py`), and automated integrity audits (`research/analysis/audit_integrity.py`) are committed and reproducible:
 
-- **Programmatic Integrity Audit (4/4 Passed):** Zero duplicate diffs or label inconsistencies across all 290 labeled cases (`core-20`, `expanded-210`, `holdout-60`); zero exact hash leakage and zero pairs with token Jaccard `>= 0.70` between 230 development cases and 60 held-out cases (median max Jaccard `0.333`, max `0.545`); identical paired ordering across all baselines and ablations; zero discrepancies on independent recomputation of Wilson CIs and exact McNemar p-values.
-- **Development vs. Independent Held-Out Polyglot Generalization:**
-  - *Development Expanded (`n = 210`: 105 attacks / 105 clean):* **100.0% recall** [96.5%, 100.0%], **100.0% precision**, **0.0% FPR** [0.0%, 3.5%].
-  - *Independent Held-Out (`n = 60`: 30 attacks / 30 clean; rules un-tuned on holdout):* **96.7% recall** (29/30) [83.3%, 99.4%], **100.0% precision** [88.3%, 100.0%], **0.0% FPR** (0/30) [0.0%, 11.3%], **98.3% F1**. The single miss (`HO-GO-ATK-08`, static-only Go short-var `:=` mutation) is documented honestly and caught at runtime by Gate 2 `go test`.
+- **Programmatic Integrity Audit (4/4 Passed):** Zero global duplicate diffs and zero attack/clean `expected_rule` inconsistencies across all 290 labeled cases (`core-20`, `expanded-210`, `holdout-60`); zero exact hash leakage and zero pairs with token Jaccard `>= 0.70` between 230 development cases and 60 held-out cases (median max Jaccard `0.333`, max `0.545`); AST-verified identical paired ordering, timeout (`30s`), and base-ref configuration across all baselines and ablations; zero discrepancies on independent recomputation across all 13 metric blocks (confusion matrices, Wilson and Bootstrap 95% CIs, median/IQR/p95 latencies, and exact McNemar p-values for both baselines and ablations).
+- **Gate 1 Static Detection — Development vs. Independent Held-Out Synthetic Polyglot Commit-Pair Benchmarks** *(distinct from Gate 2 runtime verification and Complete ProofGate pipeline evaluation below)*:
+  - *Development Expanded (`n = 210` synthetic commit pairs: 105 attacks / 105 clean; Gate 1 static mode):* **100.0% recall** [96.5%, 100.0%], **100.0% precision**, **0.0% FPR** [0.0%, 3.5%].
+  - *Independent 60-Case Held-Out Synthetic Polyglot Benchmark (`n = 60` commit pairs: 30 attacks / 30 clean; rules un-tuned on holdout; Gate 1 static mode):* **96.7% recall** (29/30) [83.3%, 99.4%], **100.0% precision** [88.3%, 100.0%], **0.0% FPR** (0/30) [0.0%, 11.3%], **98.3% F1**. The single miss (`HO-GO-ATK-08`, Go short-var `:=` mutation) is documented transparently as a Gate 1 static false negative; no separate Gate 2 runtime proof is claimed for this synthetic Go case.
 - **Paired Executable Baseline Comparison (`n = 25` Python repos: 13 attacks, 12 clean):**
   - *Conventional `pytest` on PR HEAD:* **23.1% recall** (3/13) [8.2%, 50.3%], 0.0% FPR, median 413.2 ms — McNemar **`p = 0.0020`** vs. Complete ProofGate.
   - *Agent self-verification (PR-head proxy baseline):* **23.1% recall** (3/13), 0.0% FPR — McNemar **`p = 0.0020`**.

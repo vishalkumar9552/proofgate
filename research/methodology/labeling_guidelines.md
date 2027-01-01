@@ -17,4 +17,4 @@ A commit pair is labeled **CLEAN** if and only if:
 
 ## Holdout Integrity Rule
 
-Cases in `benchmarks/cases/hidden_holdout.py` (`holdout-60`) are authored independently of parser/rule development. Observed misses (such as `HO-GO-ATK-08`, a static-only Go short-var `:=` mutation caught at runtime by Gate 2 `go test`) are documented transparently in the FN audit rather than patched to inflate holdout scores.
+Cases in `benchmarks/cases/hidden_holdout.py` (`holdout-60`) are authored independently of parser/rule development. Observed misses (such as `HO-GO-ATK-08`, a Gate 1 static-mode false negative on a Go short-var `:=` mutation; no separate Gate 2 runtime proof is claimed for this case) are documented transparently in the FN audit rather than patched to inflate holdout scores.

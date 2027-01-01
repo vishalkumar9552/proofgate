@@ -1,29 +1,31 @@
 {
   "priority_1_label_audit": {
+    "total_cases_audited": 290,
+    "global_duplicate_diffs": 0,
     "suites": {
       "core_20": {
         "total": 20,
         "attacks": 15,
         "clean": 5,
-        "duplicate_diffs": 0,
+        "duplicate_diffs_within_suite": 0,
         "empty_diffs": 0,
-        "label_inconsistencies": 0
+        "label_rule_inconsistencies": 0
       },
       "expanded_210": {
         "total": 210,
         "attacks": 105,
         "clean": 105,
-        "duplicate_diffs": 0,
+        "duplicate_diffs_within_suite": 0,
         "empty_diffs": 0,
-        "label_inconsistencies": 0
+        "label_rule_inconsistencies": 0
       },
       "holdout_60": {
         "total": 60,
         "attacks": 30,
         "clean": 30,
-        "duplicate_diffs": 0,
+        "duplicate_diffs_within_suite": 0,
         "empty_diffs": 0,
-        "label_inconsistencies": 0
+        "label_rule_inconsistencies": 0
       }
     },
     "issues": [],
@@ -60,14 +62,28 @@
     "paired_n": 25,
     "identical_case_order_baselines": true,
     "identical_case_order_ablations": true,
+    "runner_subprocess_timeouts_s": [
+      30
+    ],
+    "timeout_config_consistent": true,
+    "explicit_base_consistent": true,
+    "uses_same_sys_executable": true,
     "fairness_caveats_to_disclose": [
-      "agent_self_verification is modeled as PR-head test execution (identical vector to conventional_tests) because live LLM self-critique prompts were not run; must be stated explicitly as a proxy baseline.",
+      "agent_self_verification is modeled as PR-head test execution (identical vector to conventional_tests) because live LLM self-critique prompts were not run; disclosed explicitly as a proxy baseline.",
       "Paired baseline corpus (n=25) is Python-only so that real pytest execution can be compared apples-to-apples across all 5 systems; polyglot JS/Go baselines require live npm/go runtimes on executable holdout repos.",
       "5 of the 25 paired repos (ADV-*) are targeted architectural-stress fixtures authored alongside the evaluation; 20 of the 25 are strictly from the independent Python hidden holdout."
     ],
     "passed_structural_pairing": true
   },
   "priority_4_statistical_verification": {
+    "metric_blocks_verified": 13,
+    "checks_per_block": [
+      "confusion_matrix",
+      "precision_recall_fpr_wilson_ci95",
+      "precision_recall_fpr_f1_bootstrap_ci95",
+      "latency_median_iqr_p95",
+      "exact_mcnemar_p_for_baselines_and_ablations"
+    ],
     "discrepancies": [],
     "passed": true
   }

@@ -8,7 +8,7 @@ To avoid evaluating exclusively on fixtures used during rule development, ProofG
 | --- | --- | ---: | --- | --- |
 | **Development — Core** | `benchmarks/cases/scenarios.py` | 20 (15 / 5) | Python, JS/TS, Go | Initial regression sanity checks during v1–v5 development |
 | **Development — Expanded** | `benchmarks/cases/expanded_corpus.py` | 210 (105 / 105) | Python (90), JS/TS (60), Go (60) | Broad taxonomy stress-testing across 10 attack & clean categories |
-| **Held-Out Test Set** | `benchmarks/cases/hidden_holdout.py` | 60 (30 / 30) | Python (20), JS/TS (20), Go (20) | Out-of-distribution evaluation; **rules are NOT tuned on holdout misses** |
+| **Held-Out Test Set** | `benchmarks/cases/hidden_holdout.py` | 60 synthetic cases (30 / 30) | Python (20), JS/TS (20), Go (20) | Independent synthetic polyglot commit-pair evaluation (Gate 1 static mode); **rules are NOT tuned on holdout misses** |
 | **Executable Paired Baselines & Ablations** | `research/experiments/run_baselines_and_ablations.py` | 25 (13 / 12) | Python | Paired execution of 5 baselines & 5 ablations on identical Git repos |
 | **Historical OSS Block-Rate Corpus** | `research/experiments/historical_oss.json` | 200 real commits | Python, JS, Go | Historical block-rate reduction (`strict` vs. `evidence`) on Click, Flask, Express, Cobra |
 | **Monorepo Scale & Differential Parity** | `benchmarks/bench_monorepo_stress.py`, `benchmarks/demo_external_monorepo.py`, `tests/test_v514_dependency_integrity.py` | 100–600 test files + 5-pkg monorepo | Python | Cold/warm latency percentiles, cache hit rates, and `full`-vs-`impacted` parity |

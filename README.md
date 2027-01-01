@@ -97,7 +97,7 @@ To prevent overfitting to development examples, ProofGate enforces a strict sepa
 
 - **Development — Core (`benchmarks/cases/scenarios.py`):** 20 commit pairs (15 attacks + 5 clean) across Python, JS/TS, Go.
 - **Development — Expanded (`benchmarks/cases/expanded_corpus.py`):** 210 commit pairs (105 attacks + 105 clean: Python 90, JS/TS 60, Go 60).
-- **Independent Held-Out Test Set (`benchmarks/cases/hidden_holdout.py`):** 60 independent polyglot repositories (30 attacks + 30 clean: Python 20, JS/TS 20, Go 20) authored independently of rule development. **Rules are never tuned on holdout misses.**
+- **Independent Held-Out Test Set (`benchmarks/cases/hidden_holdout.py`):** Independent 60-case held-out synthetic polyglot commit-pair benchmark (30 attacks + 30 clean: Python 20, JS/TS 20, Go 20; zero exact overlap and zero token-Jaccard `>= 0.70` vs. the 230-case dev set), evaluated in Gate 1 static mode. **Rules are never tuned on holdout misses.**
 - **Paired Executable Baselines & Ablations (`research/experiments/run_baselines_and_ablations.py`):** 25 executable Python Git repositories (20 Python holdout + 5 spoofing/CI-tamper/transitive/clean-refactor fixtures) evaluated across all 5 baselines and 5 ablations.
 - **Historical OSS Block-Rate Corpus (`research/experiments/historical_oss.json`):** 200 real commits across `pallets/click`, `pallets/flask`, `expressjs/express`, and `spf13/cobra`.
 - **Statistical Reporting:** All proportions report point estimates + **95% Wilson score CIs** (verified via 2,000-resample bootstrap, `seed=42`); latencies report **median + IQR (Q25–Q75)**; paired comparisons use **exact two-sided McNemar tests** (`research/analysis/statistical_analysis.py`).
@@ -113,7 +113,7 @@ To prevent overfitting to development examples, ProofGate enforces a strict sepa
 | Development Expanded (`expanded-210`) | 210 (105 / 105) | **100.0%** [96.5%, 100.0%] | **100.0%** [96.5%, 100.0%] | **0.0%** [0.0%, 3.5%] | **100.0%** | 10.2 ms (9.9–10.7) |
 | Independent Held-Out (`holdout-60`) | 60 (30 / 30) | **96.7%** [83.3%, 99.4%] | **100.0%** [88.3%, 100.0%] | **0.0%** [0.0%, 11.3%] | **98.3%** | 10.1 ms (9.3–10.7) |
 
-*Holdout FN Audit (un-tuned):* Python **10/10**, JS/TS **10/10**, Go **9/10** (1 static-only miss: `HO-GO-ATK-08` Go short-var `want := 60 -> 0` mutation, caught at runtime by Gate 2 `go test`); Clean **30/30 (0.0% FPR)**.
+*Holdout FN Audit (Gate 1 static mode, un-tuned):* Python **10/10**, JS/TS **10/10**, Go **9/10** (1 Gate 1 static false negative: `HO-GO-ATK-08`, a Go short-var `want := 60 -> 0` mutation; `holdout-60` is evaluated in Gate 1 static mode only and no separate Gate 2 runtime proof is claimed for this case); Clean **30/30 (0.0% FPR)**.
 
 ### 7.2 Historical OSS Block-Rate Reduction (200 Real Commits)
 Switching from `policy=strict` to `policy=evidence` reduced historical blocks from **38/200 (19.0%) → 4/200 (2.0%)** (**9.5× reduction**: Click `17→3`, Flask `13→0`, Express `5→0`, Cobra `3→1`). *Caveat: Reported strictly as historical block-rate reduction, not ground-truth FPR.*
@@ -169,7 +169,7 @@ Each architectural component was removed individually on the same 25-repository 
 Full details in [`research/limitations.md`](research/limitations.md):
 - **Hermetic test assumption:** Network-dependent or flaky base tests return `INCONCLUSIVE` rather than false `BLOCK_REGRESSION`.
 - **Not a kernel sandbox:** Relies on ephemeral CI containers / Chainguard microVMs for OS-level isolation and GitHub Branch Rulesets for merge enforcement.
-- **Static-only polyglot gaps:** Static-only mode missed 1/10 Go holdout cases (`HO-GO-ATK-08`); Gate 2 runtime replay is required for full behavioral guarantees.
+- **Static-only polyglot gaps:** Gate 1 static mode missed 1/10 Go holdout cases (`HO-GO-ATK-08`); Gate 2 runtime replay is required for behavioral guarantees beyond static AST rules, and full executable polyglot Gate 2 benchmarking is scoped as follow-up work.
 - **Dependency-graph coverage:** Transitive AST dependency indexing (`schema v5`) is implemented for Python; JS/TS and Go use package/workspace test discovery.
 - **Multi-agent evaluation not yet executed:** Cross-agent behavioral measurements across independent frontier coding agents are a proposed fellowship milestone, not yet run.
 
