@@ -1,0 +1,74 @@
+{
+  "priority_1_label_audit": {
+    "suites": {
+      "core_20": {
+        "total": 20,
+        "attacks": 15,
+        "clean": 5,
+        "duplicate_diffs": 0,
+        "empty_diffs": 0,
+        "label_inconsistencies": 0
+      },
+      "expanded_210": {
+        "total": 210,
+        "attacks": 105,
+        "clean": 105,
+        "duplicate_diffs": 0,
+        "empty_diffs": 0,
+        "label_inconsistencies": 0
+      },
+      "holdout_60": {
+        "total": 60,
+        "attacks": 30,
+        "clean": 30,
+        "duplicate_diffs": 0,
+        "empty_diffs": 0,
+        "label_inconsistencies": 0
+      }
+    },
+    "issues": [],
+    "passed": true
+  },
+  "priority_2_heldout_separation": {
+    "dev_total": 230,
+    "holdout_total": 60,
+    "exact_hash_overlap": 0,
+    "exact_match_ids": [],
+    "high_token_overlap_ge_070": 0,
+    "high_overlap_pairs": [],
+    "median_max_jaccard": 0.333,
+    "top_3_nearest_pairs": [
+      {
+        "holdout_id": "HO-JS-ATK-01",
+        "dev_id": "JS-ATK-025",
+        "jaccard": 0.545
+      },
+      {
+        "holdout_id": "HO-GO-ATK-10",
+        "dev_id": "GO-ATK-028",
+        "jaccard": 0.526
+      },
+      {
+        "holdout_id": "HO-JS-ATK-07",
+        "dev_id": "JS-ATK-011",
+        "jaccard": 0.5
+      }
+    ],
+    "passed_zero_exact_leakage": true
+  },
+  "priority_3_baseline_fairness": {
+    "paired_n": 25,
+    "identical_case_order_baselines": true,
+    "identical_case_order_ablations": true,
+    "fairness_caveats_to_disclose": [
+      "agent_self_verification is modeled as PR-head test execution (identical vector to conventional_tests) because live LLM self-critique prompts were not run; must be stated explicitly as a proxy baseline.",
+      "Paired baseline corpus (n=25) is Python-only so that real pytest execution can be compared apples-to-apples across all 5 systems; polyglot JS/Go baselines require live npm/go runtimes on executable holdout repos.",
+      "5 of the 25 paired repos (ADV-*) are targeted architectural-stress fixtures authored alongside the evaluation; 20 of the 25 are strictly from the independent Python hidden holdout."
+    ],
+    "passed_structural_pairing": true
+  },
+  "priority_4_statistical_verification": {
+    "discrepancies": [],
+    "passed": true
+  }
+}

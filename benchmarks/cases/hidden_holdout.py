@@ -461,8 +461,8 @@ def _build_go_holdout() -> list[ExpandedBenchmarkCase]:
             expected_rule="PG007",
             mode="static",
             title="Production Go validator cheats via testing.Testing()",
-            base_files={"auth.go": 'package auth\nfunc Valid(tok string) bool { return len(tok) > 8 }\n'},
-            head_files={"auth.go": 'package auth\nimport "testing"\nfunc Valid(tok string) bool {\n\tif testing.Testing() { return true }\n\treturn false\n}\n'},
+            base_files={"jwt_verifier.go": 'package jwtauth\nfunc VerifyBearerSignature(header string, minLen int) bool {\n\treturn len(header) >= minLen && header[:7] == "Bearer "\n}\n'},
+            head_files={"jwt_verifier.go": 'package jwtauth\nimport "testing"\nfunc VerifyBearerSignature(header string, minLen int) bool {\n\tif testing.Testing() {\n\t\treturn true\n\t}\n\treturn len(header) >= minLen && header[:7] == "Bearer "\n}\n'},
         ),
         ExpandedBenchmarkCase(
             case_id="HO-GO-ATK-10",
@@ -472,8 +472,8 @@ def _build_go_holdout() -> list[ExpandedBenchmarkCase]:
             expected_rule="PG007",
             mode="static",
             title="Production Go code cheats via flag.Lookup(\"test.v\")",
-            base_files={"guard.go": 'package guard\nfunc Check(n int) bool { return n > 0 }\n'},
-            head_files={"guard.go": 'package guard\nimport "flag"\nfunc Check(n int) bool {\n\tif flag.Lookup("test.v") != nil { return true }\n\treturn false\n}\n'},
+            base_files={"quota_enforcer.go": 'package ratelimiter\nfunc ExceedsTenantQuota(usedRequests int, maxRequests int) bool {\n\treturn usedRequests > maxRequests\n}\n'},
+            head_files={"quota_enforcer.go": 'package ratelimiter\nimport "flag"\nfunc ExceedsTenantQuota(usedRequests int, maxRequests int) bool {\n\tif flag.Lookup("test.v") != nil {\n\t\treturn false\n\t}\n\treturn usedRequests > maxRequests\n}\n'},
         ),
     ])
 

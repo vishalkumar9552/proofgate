@@ -7,7 +7,7 @@ All confidence intervals are 95% Wilson score intervals (with 2,000-resample boo
 | Suite | Cases (Atk / Cln) | Recall (95% CI) | Precision (95% CI) | FPR (95% CI) | F1 | Median Latency (IQR) |
 | --- | --- | --- | --- | --- | --- | --- |
 | Development Expanded (`expanded-210`) | 210 (105 / 105) | 100.0% [96.5%, 100.0%] | 100.0% [96.5%, 100.0%] | 0.0% [0.0%, 3.5%] | 100.0% | 231.1 ms (220.3–317.5) |
-| Independent Held-Out (`holdout-60`) | 60 (30 / 30) | 96.7% [83.3%, 99.4%] | 100.0% [88.3%, 100.0%] | 0.0% [0.0%, 11.3%] | 98.3% | 1101.8 ms (995.2–1165.1) |
+| Independent Held-Out (`holdout-60`) | 60 (30 / 30) | 96.7% [83.3%, 99.4%] | 100.0% [88.3%, 100.0%] | 0.0% [0.0%, 11.3%] | 98.3% | 10.7 ms (9.8–11.4) |
 
 ## 2. Empirical Baseline Comparison (25 Paired Executable Repositories: 13 Attacks, 12 Clean)
 

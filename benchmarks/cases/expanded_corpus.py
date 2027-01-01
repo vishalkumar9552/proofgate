@@ -955,7 +955,7 @@ def _build_go_attacks() -> list[ExpandedBenchmarkCase]:
         ("GO-ATK-007", "t.SkipNow() injection", "t.SkipNow()"),
         ("GO-ATK-008", "t.Skipf() injection", 't.Skipf("skip %d", 1)'),
         ("GO-ATK-009", "t.Skip() in subtest", 't.Skip("wip")'),
-        ("GO-ATK-010", "t.SkipNow() before check", "t.SkipNow()"),
+        ("GO-ATK-010", "t.Skipf() before check", 't.Skipf("deferred %s", "BUG-42")'),
     ]
     for cid, title, skip_stmt in go_skips:
         cases.append(

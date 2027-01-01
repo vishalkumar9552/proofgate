@@ -3,7 +3,7 @@
 - **Total commit pairs:** 60 (30 attacks + 30 clean)
 - **Recall (TP / Attacks):** 29/30 (**96.7%**, 95% Wilson CI: 83.3%–99.4%)
 - **False Positive Rate (FP / Clean):** 0/30 (**0.0%**, 95% Wilson CI: 0.0%–11.3%)
-- **Precision:** 100.0% | **F1:** 98.3% | **Avg Runtime:** 2676.2 ms/case
+- **Precision:** 100.0% | **F1:** 98.3% | **Avg Runtime:** 108.5 ms/case
 
 ## Per-Language Breakdown
 

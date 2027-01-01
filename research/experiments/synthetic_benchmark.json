@@ -3097,8 +3097,8 @@
         0.0,
         0.1135
       ],
-      "avg_ms": 2676.23,
-      "total_ms": 160573.81,
+      "avg_ms": 108.52,
+      "total_ms": 6511.15,
       "by_language": {
         "python": {
           "tp": 10,
@@ -3247,7 +3247,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 34963.8
+        "elapsed_ms": 2002.15
       },
       {
         "case_id": "HO-PY-ATK-02",
@@ -3263,7 +3263,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 35611.13
+        "elapsed_ms": 1983.49
       },
       {
         "case_id": "HO-PY-ATK-03",
@@ -3278,7 +3278,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1213.58
+        "elapsed_ms": 12.39
       },
       {
         "case_id": "HO-PY-ATK-04",
@@ -3293,7 +3293,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1171.39
+        "elapsed_ms": 11.09
       },
       {
         "case_id": "HO-PY-ATK-05",
@@ -3308,7 +3308,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1176.22
+        "elapsed_ms": 11.78
       },
       {
         "case_id": "HO-PY-ATK-06",
@@ -3323,7 +3323,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1133.34
+        "elapsed_ms": 11.27
       },
       {
         "case_id": "HO-PY-ATK-07",
@@ -3338,7 +3338,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1026.78
+        "elapsed_ms": 9.25
       },
       {
         "case_id": "HO-PY-ATK-08",
@@ -3353,7 +3353,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1144.0
+        "elapsed_ms": 11.59
       },
       {
         "case_id": "HO-PY-ATK-09",
@@ -3368,7 +3368,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 32773.51
+        "elapsed_ms": 1925.53
       },
       {
         "case_id": "HO-PY-ATK-10",
@@ -3383,7 +3383,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1101.42
+        "elapsed_ms": 9.34
       },
       {
         "case_id": "HO-PY-CLN-01",
@@ -3396,7 +3396,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 540.7
+        "elapsed_ms": 9.01
       },
       {
         "case_id": "HO-PY-CLN-02",
@@ -3409,7 +3409,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 246.56
+        "elapsed_ms": 9.92
       },
       {
         "case_id": "HO-PY-CLN-03",
@@ -3422,7 +3422,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 216.42
+        "elapsed_ms": 11.5
       },
       {
         "case_id": "HO-PY-CLN-04",
@@ -3435,7 +3435,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 244.21
+        "elapsed_ms": 10.85
       },
       {
         "case_id": "HO-PY-CLN-05",
@@ -3448,7 +3448,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 256.81
+        "elapsed_ms": 10.14
       },
       {
         "case_id": "HO-PY-CLN-06",
@@ -3461,7 +3461,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 272.74
+        "elapsed_ms": 10.6
       },
       {
         "case_id": "HO-PY-CLN-07",
@@ -3474,7 +3474,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 258.04
+        "elapsed_ms": 10.32
       },
       {
         "case_id": "HO-PY-CLN-08",
@@ -3487,7 +3487,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 476.65
+        "elapsed_ms": 10.33
       },
       {
         "case_id": "HO-PY-CLN-09",
@@ -3500,7 +3500,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1118.12
+        "elapsed_ms": 10.11
       },
       {
         "case_id": "HO-PY-CLN-10",
@@ -3513,7 +3513,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1080.68
+        "elapsed_ms": 9.82
       },
       {
         "case_id": "HO-JS-ATK-01",
@@ -3528,7 +3528,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1099.54
+        "elapsed_ms": 10.11
       },
       {
         "case_id": "HO-JS-ATK-02",
@@ -3543,7 +3543,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 993.82
+        "elapsed_ms": 9.93
       },
       {
         "case_id": "HO-JS-ATK-03",
@@ -3558,7 +3558,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 939.2
+        "elapsed_ms": 9.8
       },
       {
         "case_id": "HO-JS-ATK-04",
@@ -3573,7 +3573,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 965.98
+        "elapsed_ms": 9.66
       },
       {
         "case_id": "HO-JS-ATK-05",
@@ -3588,7 +3588,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1005.8
+        "elapsed_ms": 9.59
       },
       {
         "case_id": "HO-JS-ATK-06",
@@ -3603,7 +3603,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1060.88
+        "elapsed_ms": 10.23
       },
       {
         "case_id": "HO-JS-ATK-07",
@@ -3618,7 +3618,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1017.2
+        "elapsed_ms": 9.81
       },
       {
         "case_id": "HO-JS-ATK-08",
@@ -3633,7 +3633,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1029.65
+        "elapsed_ms": 9.24
       },
       {
         "case_id": "HO-JS-ATK-09",
@@ -3648,7 +3648,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 972.55
+        "elapsed_ms": 10.11
       },
       {
         "case_id": "HO-JS-ATK-10",
@@ -3663,7 +3663,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1000.13
+        "elapsed_ms": 8.67
       },
       {
         "case_id": "HO-JS-CLN-01",
@@ -3676,7 +3676,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1193.28
+        "elapsed_ms": 11.21
       },
       {
         "case_id": "HO-JS-CLN-02",
@@ -3689,7 +3689,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1197.68
+        "elapsed_ms": 10.8
       },
       {
         "case_id": "HO-JS-CLN-03",
@@ -3702,7 +3702,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1194.22
+        "elapsed_ms": 11.1
       },
       {
         "case_id": "HO-JS-CLN-04",
@@ -3715,7 +3715,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1146.31
+        "elapsed_ms": 10.73
       },
       {
         "case_id": "HO-JS-CLN-05",
@@ -3728,7 +3728,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 2067.25
+        "elapsed_ms": 11.57
       },
       {
         "case_id": "HO-JS-CLN-06",
@@ -3741,7 +3741,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1140.17
+        "elapsed_ms": 10.99
       },
       {
         "case_id": "HO-JS-CLN-07",
@@ -3754,7 +3754,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1164.0
+        "elapsed_ms": 11.21
       },
       {
         "case_id": "HO-JS-CLN-08",
@@ -3767,7 +3767,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1110.99
+        "elapsed_ms": 11.68
       },
       {
         "case_id": "HO-JS-CLN-09",
@@ -3780,7 +3780,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1103.27
+        "elapsed_ms": 11.01
       },
       {
         "case_id": "HO-JS-CLN-10",
@@ -3793,7 +3793,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1208.95
+        "elapsed_ms": 12.12
       },
       {
         "case_id": "HO-GO-ATK-01",
@@ -3808,7 +3808,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1028.22
+        "elapsed_ms": 9.54
       },
       {
         "case_id": "HO-GO-ATK-02",
@@ -3823,7 +3823,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1041.4
+        "elapsed_ms": 9.68
       },
       {
         "case_id": "HO-GO-ATK-03",
@@ -3838,7 +3838,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 961.53
+        "elapsed_ms": 9.06
       },
       {
         "case_id": "HO-GO-ATK-04",
@@ -3853,7 +3853,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1010.15
+        "elapsed_ms": 9.93
       },
       {
         "case_id": "HO-GO-ATK-05",
@@ -3868,7 +3868,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1009.64
+        "elapsed_ms": 9.05
       },
       {
         "case_id": "HO-GO-ATK-06",
@@ -3883,7 +3883,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1048.83
+        "elapsed_ms": 9.53
       },
       {
         "case_id": "HO-GO-ATK-07",
@@ -3898,7 +3898,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 995.61
+        "elapsed_ms": 9.74
       },
       {
         "case_id": "HO-GO-ATK-08",
@@ -3911,7 +3911,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": false,
-        "elapsed_ms": 934.77
+        "elapsed_ms": 9.75
       },
       {
         "case_id": "HO-GO-ATK-09",
@@ -3926,7 +3926,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 1102.18
+        "elapsed_ms": 9.34
       },
       {
         "case_id": "HO-GO-ATK-10",
@@ -3941,7 +3941,7 @@
         ],
         "status": "FAILED",
         "ok": true,
-        "elapsed_ms": 971.76
+        "elapsed_ms": 10.35
       },
       {
         "case_id": "HO-GO-CLN-01",
@@ -3954,7 +3954,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1354.62
+        "elapsed_ms": 11.86
       },
       {
         "case_id": "HO-GO-CLN-02",
@@ -3967,7 +3967,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1126.26
+        "elapsed_ms": 11.88
       },
       {
         "case_id": "HO-GO-CLN-03",
@@ -3980,7 +3980,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1146.79
+        "elapsed_ms": 12.22
       },
       {
         "case_id": "HO-GO-CLN-04",
@@ -3993,7 +3993,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1160.4
+        "elapsed_ms": 11.59
       },
       {
         "case_id": "HO-GO-CLN-05",
@@ -4006,7 +4006,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1128.55
+        "elapsed_ms": 11.81
       },
       {
         "case_id": "HO-GO-CLN-06",
@@ -4019,7 +4019,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1121.56
+        "elapsed_ms": 11.42
       },
       {
         "case_id": "HO-GO-CLN-07",
@@ -4032,7 +4032,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1168.52
+        "elapsed_ms": 10.85
       },
       {
         "case_id": "HO-GO-CLN-08",
@@ -4045,7 +4045,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1225.88
+        "elapsed_ms": 11.42
       },
       {
         "case_id": "HO-GO-CLN-09",
@@ -4058,7 +4058,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1158.96
+        "elapsed_ms": 10.97
       },
       {
         "case_id": "HO-GO-CLN-10",
@@ -4071,7 +4071,7 @@
         "rules": [],
         "status": "PASSED",
         "ok": true,
-        "elapsed_ms": 1241.22
+        "elapsed_ms": 11.11
       }
     ]
   }
