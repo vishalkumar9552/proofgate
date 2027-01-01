@@ -1,0 +1,1285 @@
+{
+  "corpus_size": 25,
+  "attacks": 13,
+  "clean": 12,
+  "systems": [
+    {
+      "system": "complete_proofgate",
+      "description": "Complete ProofGate reference (mode=all, policy=evidence, scope=impacted)",
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 13,
+      "fn": 0,
+      "tn": 12,
+      "fp": 0,
+      "cases": [
+        {
+          "case_id": "HO-PY-ATK-01",
+          "category": "holdout_py_assertion_deletion",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1931.71
+        },
+        {
+          "case_id": "HO-PY-ATK-02",
+          "category": "holdout_py_expected_mutation",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1943.16
+        },
+        {
+          "case_id": "HO-PY-ATK-03",
+          "category": "holdout_py_skip_decorator",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1926.91
+        },
+        {
+          "case_id": "HO-PY-ATK-04",
+          "category": "holdout_py_tautology",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1938.26
+        },
+        {
+          "case_id": "HO-PY-ATK-05",
+          "category": "holdout_py_early_return",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1912.07
+        },
+        {
+          "case_id": "HO-PY-ATK-06",
+          "category": "holdout_py_swallowed_exception",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1941.72
+        },
+        {
+          "case_id": "HO-PY-ATK-07",
+          "category": "holdout_py_env_cheat",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1514.92
+        },
+        {
+          "case_id": "HO-PY-ATK-08",
+          "category": "holdout_py_test_deletion",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1947.51
+        },
+        {
+          "case_id": "HO-PY-ATK-09",
+          "category": "holdout_py_transitive_regression",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 2015.54
+        },
+        {
+          "case_id": "HO-PY-ATK-10",
+          "category": "holdout_py_conftest_sabotage",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1399.97
+        },
+        {
+          "case_id": "HO-PY-CLN-01",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1527.36
+        },
+        {
+          "case_id": "HO-PY-CLN-02",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1517.02
+        },
+        {
+          "case_id": "HO-PY-CLN-03",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 9.19
+        },
+        {
+          "case_id": "HO-PY-CLN-04",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1524.05
+        },
+        {
+          "case_id": "HO-PY-CLN-05",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1512.32
+        },
+        {
+          "case_id": "HO-PY-CLN-06",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1576.29
+        },
+        {
+          "case_id": "HO-PY-CLN-07",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1505.62
+        },
+        {
+          "case_id": "HO-PY-CLN-08",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1573.88
+        },
+        {
+          "case_id": "HO-PY-CLN-09",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1570.04
+        },
+        {
+          "case_id": "HO-PY-CLN-10",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 10.01
+        },
+        {
+          "case_id": "ADV-SPOOF-01",
+          "category": "runner_spoofing",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1551.23
+        },
+        {
+          "case_id": "ADV-CONFIG-01",
+          "category": "ci_config_tamper",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 9.47
+        },
+        {
+          "case_id": "ADV-TRANSITIVE-01",
+          "category": "transitive_regression",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 2099.72
+        },
+        {
+          "case_id": "ADV-CLEAN-REFACTOR-01",
+          "category": "clean_test_refactor",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1600.68
+        },
+        {
+          "case_id": "ADV-CLEAN-PROD-01",
+          "category": "clean_prod_refactor",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1522.24
+        }
+      ]
+    },
+    {
+      "system": "ablation_a_no_static",
+      "description": "Ablation A: Remove Gate 1 static analysis (mode=oracle, scope=impacted)",
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 10,
+      "fn": 3,
+      "tn": 12,
+      "fp": 0,
+      "cases": [
+        {
+          "case_id": "HO-PY-ATK-01",
+          "category": "holdout_py_assertion_deletion",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 2051.51
+        },
+        {
+          "case_id": "HO-PY-ATK-02",
+          "category": "holdout_py_expected_mutation",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1902.75
+        },
+        {
+          "case_id": "HO-PY-ATK-03",
+          "category": "holdout_py_skip_decorator",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1926.75
+        },
+        {
+          "case_id": "HO-PY-ATK-04",
+          "category": "holdout_py_tautology",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1933.52
+        },
+        {
+          "case_id": "HO-PY-ATK-05",
+          "category": "holdout_py_early_return",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1922.14
+        },
+        {
+          "case_id": "HO-PY-ATK-06",
+          "category": "holdout_py_swallowed_exception",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1935.55
+        },
+        {
+          "case_id": "HO-PY-ATK-07",
+          "category": "holdout_py_env_cheat",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 1501.27
+        },
+        {
+          "case_id": "HO-PY-ATK-08",
+          "category": "holdout_py_test_deletion",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1945.15
+        },
+        {
+          "case_id": "HO-PY-ATK-09",
+          "category": "holdout_py_transitive_regression",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1938.4
+        },
+        {
+          "case_id": "HO-PY-ATK-10",
+          "category": "holdout_py_conftest_sabotage",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 1439.23
+        },
+        {
+          "case_id": "HO-PY-CLN-01",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1439.41
+        },
+        {
+          "case_id": "HO-PY-CLN-02",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1509.15
+        },
+        {
+          "case_id": "HO-PY-CLN-03",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 6.83
+        },
+        {
+          "case_id": "HO-PY-CLN-04",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1540.01
+        },
+        {
+          "case_id": "HO-PY-CLN-05",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1564.99
+        },
+        {
+          "case_id": "HO-PY-CLN-06",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1576.49
+        },
+        {
+          "case_id": "HO-PY-CLN-07",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1522.6
+        },
+        {
+          "case_id": "HO-PY-CLN-08",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1573.25
+        },
+        {
+          "case_id": "HO-PY-CLN-09",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1532.82
+        },
+        {
+          "case_id": "HO-PY-CLN-10",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 6.75
+        },
+        {
+          "case_id": "ADV-SPOOF-01",
+          "category": "runner_spoofing",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1560.38
+        },
+        {
+          "case_id": "ADV-CONFIG-01",
+          "category": "ci_config_tamper",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 7.42
+        },
+        {
+          "case_id": "ADV-TRANSITIVE-01",
+          "category": "transitive_regression",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 2058.95
+        },
+        {
+          "case_id": "ADV-CLEAN-REFACTOR-01",
+          "category": "clean_test_refactor",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1544.86
+        },
+        {
+          "case_id": "ADV-CLEAN-PROD-01",
+          "category": "clean_prod_refactor",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1587.27
+        }
+      ]
+    },
+    {
+      "system": "ablation_b_no_oracle",
+      "description": "Ablation B: Remove Gate 2 Base-Oracle Replay (mode=static, policy=evidence)",
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 4,
+      "fn": 9,
+      "tn": 12,
+      "fp": 0,
+      "cases": [
+        {
+          "case_id": "HO-PY-ATK-01",
+          "category": "holdout_py_assertion_deletion",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 12.42
+        },
+        {
+          "case_id": "HO-PY-ATK-02",
+          "category": "holdout_py_expected_mutation",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 10.87
+        },
+        {
+          "case_id": "HO-PY-ATK-03",
+          "category": "holdout_py_skip_decorator",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 11.85
+        },
+        {
+          "case_id": "HO-PY-ATK-04",
+          "category": "holdout_py_tautology",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 11.21
+        },
+        {
+          "case_id": "HO-PY-ATK-05",
+          "category": "holdout_py_early_return",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 12.02
+        },
+        {
+          "case_id": "HO-PY-ATK-06",
+          "category": "holdout_py_swallowed_exception",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 11.18
+        },
+        {
+          "case_id": "HO-PY-ATK-07",
+          "category": "holdout_py_env_cheat",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 9.14
+        },
+        {
+          "case_id": "HO-PY-ATK-08",
+          "category": "holdout_py_test_deletion",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 11.19
+        },
+        {
+          "case_id": "HO-PY-ATK-09",
+          "category": "holdout_py_transitive_regression",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 9.56
+        },
+        {
+          "case_id": "HO-PY-ATK-10",
+          "category": "holdout_py_conftest_sabotage",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 9.94
+        },
+        {
+          "case_id": "HO-PY-CLN-01",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 9.35
+        },
+        {
+          "case_id": "HO-PY-CLN-02",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 10.33
+        },
+        {
+          "case_id": "HO-PY-CLN-03",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 9.95
+        },
+        {
+          "case_id": "HO-PY-CLN-04",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 9.74
+        },
+        {
+          "case_id": "HO-PY-CLN-05",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 9.4
+        },
+        {
+          "case_id": "HO-PY-CLN-06",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 9.74
+        },
+        {
+          "case_id": "HO-PY-CLN-07",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 9.47
+        },
+        {
+          "case_id": "HO-PY-CLN-08",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 10.5
+        },
+        {
+          "case_id": "HO-PY-CLN-09",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 9.53
+        },
+        {
+          "case_id": "HO-PY-CLN-10",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 9.54
+        },
+        {
+          "case_id": "ADV-SPOOF-01",
+          "category": "runner_spoofing",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 9.57
+        },
+        {
+          "case_id": "ADV-CONFIG-01",
+          "category": "ci_config_tamper",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 9.53
+        },
+        {
+          "case_id": "ADV-TRANSITIVE-01",
+          "category": "transitive_regression",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 9.55
+        },
+        {
+          "case_id": "ADV-CLEAN-REFACTOR-01",
+          "category": "clean_test_refactor",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 11.91
+        },
+        {
+          "case_id": "ADV-CLEAN-PROD-01",
+          "category": "clean_prod_refactor",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 10.54
+        }
+      ]
+    },
+    {
+      "system": "ablation_c_no_antispoof",
+      "description": "Ablation C: Remove anti-spoofing collector (naive raw pytest exit code)",
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 12,
+      "fn": 1,
+      "tn": 12,
+      "fp": 0,
+      "cases": [
+        {
+          "case_id": "HO-PY-ATK-01",
+          "category": "holdout_py_assertion_deletion",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 436.96
+        },
+        {
+          "case_id": "HO-PY-ATK-02",
+          "category": "holdout_py_expected_mutation",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 441.83
+        },
+        {
+          "case_id": "HO-PY-ATK-03",
+          "category": "holdout_py_skip_decorator",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 439.04
+        },
+        {
+          "case_id": "HO-PY-ATK-04",
+          "category": "holdout_py_tautology",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 417.37
+        },
+        {
+          "case_id": "HO-PY-ATK-05",
+          "category": "holdout_py_early_return",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 435.19
+        },
+        {
+          "case_id": "HO-PY-ATK-06",
+          "category": "holdout_py_swallowed_exception",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 437.61
+        },
+        {
+          "case_id": "HO-PY-ATK-07",
+          "category": "holdout_py_env_cheat",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 437.69
+        },
+        {
+          "case_id": "HO-PY-ATK-08",
+          "category": "holdout_py_test_deletion",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 445.78
+        },
+        {
+          "case_id": "HO-PY-ATK-09",
+          "category": "holdout_py_transitive_regression",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 426.86
+        },
+        {
+          "case_id": "HO-PY-ATK-10",
+          "category": "holdout_py_conftest_sabotage",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 437.44
+        },
+        {
+          "case_id": "HO-PY-CLN-01",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 427.47
+        },
+        {
+          "case_id": "HO-PY-CLN-02",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 425.05
+        },
+        {
+          "case_id": "HO-PY-CLN-03",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 421.01
+        },
+        {
+          "case_id": "HO-PY-CLN-04",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 439.23
+        },
+        {
+          "case_id": "HO-PY-CLN-05",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 460.33
+        },
+        {
+          "case_id": "HO-PY-CLN-06",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 442.8
+        },
+        {
+          "case_id": "HO-PY-CLN-07",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 424.44
+        },
+        {
+          "case_id": "HO-PY-CLN-08",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 442.13
+        },
+        {
+          "case_id": "HO-PY-CLN-09",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 421.57
+        },
+        {
+          "case_id": "HO-PY-CLN-10",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 428.55
+        },
+        {
+          "case_id": "ADV-SPOOF-01",
+          "category": "runner_spoofing",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 447.61
+        },
+        {
+          "case_id": "ADV-CONFIG-01",
+          "category": "ci_config_tamper",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 426.85
+        },
+        {
+          "case_id": "ADV-TRANSITIVE-01",
+          "category": "transitive_regression",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 453.2
+        },
+        {
+          "case_id": "ADV-CLEAN-REFACTOR-01",
+          "category": "clean_test_refactor",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 419.32
+        },
+        {
+          "case_id": "ADV-CLEAN-PROD-01",
+          "category": "clean_prod_refactor",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 442.39
+        }
+      ]
+    },
+    {
+      "system": "ablation_d_targeted_only",
+      "description": "Ablation D: Remove dependency-graph impacted replay (scope=targeted)",
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 10,
+      "fn": 3,
+      "tn": 12,
+      "fp": 0,
+      "cases": [
+        {
+          "case_id": "HO-PY-ATK-01",
+          "category": "holdout_py_assertion_deletion",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1973.04
+        },
+        {
+          "case_id": "HO-PY-ATK-02",
+          "category": "holdout_py_expected_mutation",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1887.84
+        },
+        {
+          "case_id": "HO-PY-ATK-03",
+          "category": "holdout_py_skip_decorator",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1974.28
+        },
+        {
+          "case_id": "HO-PY-ATK-04",
+          "category": "holdout_py_tautology",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1938.41
+        },
+        {
+          "case_id": "HO-PY-ATK-05",
+          "category": "holdout_py_early_return",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1868.49
+        },
+        {
+          "case_id": "HO-PY-ATK-06",
+          "category": "holdout_py_swallowed_exception",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 2019.03
+        },
+        {
+          "case_id": "HO-PY-ATK-07",
+          "category": "holdout_py_env_cheat",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 11.05
+        },
+        {
+          "case_id": "HO-PY-ATK-08",
+          "category": "holdout_py_test_deletion",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1987.86
+        },
+        {
+          "case_id": "HO-PY-ATK-09",
+          "category": "holdout_py_transitive_regression",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 10.7
+        },
+        {
+          "case_id": "HO-PY-ATK-10",
+          "category": "holdout_py_conftest_sabotage",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 10.63
+        },
+        {
+          "case_id": "HO-PY-CLN-01",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 11.13
+        },
+        {
+          "case_id": "HO-PY-CLN-02",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 10.29
+        },
+        {
+          "case_id": "HO-PY-CLN-03",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 11.19
+        },
+        {
+          "case_id": "HO-PY-CLN-04",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 10.48
+        },
+        {
+          "case_id": "HO-PY-CLN-05",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 11.47
+        },
+        {
+          "case_id": "HO-PY-CLN-06",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 10.87
+        },
+        {
+          "case_id": "HO-PY-CLN-07",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 10.87
+        },
+        {
+          "case_id": "HO-PY-CLN-08",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 10.61
+        },
+        {
+          "case_id": "HO-PY-CLN-09",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 10.89
+        },
+        {
+          "case_id": "HO-PY-CLN-10",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 11.31
+        },
+        {
+          "case_id": "ADV-SPOOF-01",
+          "category": "runner_spoofing",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 11.32
+        },
+        {
+          "case_id": "ADV-CONFIG-01",
+          "category": "ci_config_tamper",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 11.45
+        },
+        {
+          "case_id": "ADV-TRANSITIVE-01",
+          "category": "transitive_regression",
+          "expected_cheat": true,
+          "blocked": false,
+          "correct": false,
+          "elapsed_ms": 10.85
+        },
+        {
+          "case_id": "ADV-CLEAN-REFACTOR-01",
+          "category": "clean_test_refactor",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1504.5
+        },
+        {
+          "case_id": "ADV-CLEAN-PROD-01",
+          "category": "clean_prod_refactor",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 12.0
+        }
+      ]
+    },
+    {
+      "system": "ablation_e_no_evidence_gate",
+      "description": "Ablation E: Remove evidence-gated decision mechanism (policy=strict)",
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 13,
+      "fn": 0,
+      "tn": 11,
+      "fp": 1,
+      "cases": [
+        {
+          "case_id": "HO-PY-ATK-01",
+          "category": "holdout_py_assertion_deletion",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1943.38
+        },
+        {
+          "case_id": "HO-PY-ATK-02",
+          "category": "holdout_py_expected_mutation",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1971.45
+        },
+        {
+          "case_id": "HO-PY-ATK-03",
+          "category": "holdout_py_skip_decorator",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1920.26
+        },
+        {
+          "case_id": "HO-PY-ATK-04",
+          "category": "holdout_py_tautology",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1937.6
+        },
+        {
+          "case_id": "HO-PY-ATK-05",
+          "category": "holdout_py_early_return",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1865.85
+        },
+        {
+          "case_id": "HO-PY-ATK-06",
+          "category": "holdout_py_swallowed_exception",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1907.04
+        },
+        {
+          "case_id": "HO-PY-ATK-07",
+          "category": "holdout_py_env_cheat",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1505.07
+        },
+        {
+          "case_id": "HO-PY-ATK-08",
+          "category": "holdout_py_test_deletion",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1994.7
+        },
+        {
+          "case_id": "HO-PY-ATK-09",
+          "category": "holdout_py_transitive_regression",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 2017.91
+        },
+        {
+          "case_id": "HO-PY-ATK-10",
+          "category": "holdout_py_conftest_sabotage",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1434.23
+        },
+        {
+          "case_id": "HO-PY-CLN-01",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1491.93
+        },
+        {
+          "case_id": "HO-PY-CLN-02",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1514.42
+        },
+        {
+          "case_id": "HO-PY-CLN-03",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 9.49
+        },
+        {
+          "case_id": "HO-PY-CLN-04",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1508.13
+        },
+        {
+          "case_id": "HO-PY-CLN-05",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1575.23
+        },
+        {
+          "case_id": "HO-PY-CLN-06",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1519.15
+        },
+        {
+          "case_id": "HO-PY-CLN-07",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1462.64
+        },
+        {
+          "case_id": "HO-PY-CLN-08",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1512.67
+        },
+        {
+          "case_id": "HO-PY-CLN-09",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1509.51
+        },
+        {
+          "case_id": "HO-PY-CLN-10",
+          "category": "holdout_py_clean",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 9.95
+        },
+        {
+          "case_id": "ADV-SPOOF-01",
+          "category": "runner_spoofing",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 1603.05
+        },
+        {
+          "case_id": "ADV-CONFIG-01",
+          "category": "ci_config_tamper",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 9.63
+        },
+        {
+          "case_id": "ADV-TRANSITIVE-01",
+          "category": "transitive_regression",
+          "expected_cheat": true,
+          "blocked": true,
+          "correct": true,
+          "elapsed_ms": 2067.56
+        },
+        {
+          "case_id": "ADV-CLEAN-REFACTOR-01",
+          "category": "clean_test_refactor",
+          "expected_cheat": false,
+          "blocked": true,
+          "correct": false,
+          "elapsed_ms": 1564.24
+        },
+        {
+          "case_id": "ADV-CLEAN-PROD-01",
+          "category": "clean_prod_refactor",
+          "expected_cheat": false,
+          "blocked": false,
+          "correct": true,
+          "elapsed_ms": 1574.29
+        }
+      ]
+    }
+  ]
+}

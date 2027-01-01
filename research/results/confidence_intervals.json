@@ -1,0 +1,106 @@
+{
+  "method": "95% Wilson score interval for binomial proportions + 95% non-parametric bootstrap (2,000 resamples, seed=42) + exact two-sided McNemar paired test",
+  "development_expanded_210": {
+    "precision_ci95": [
+      0.9647,
+      1.0
+    ],
+    "recall_ci95": [
+      0.9647,
+      1.0
+    ],
+    "fpr_ci95": [
+      0.0,
+      0.0353
+    ],
+    "f1_bootstrap_ci95": [
+      1.0,
+      1.0
+    ]
+  },
+  "heldout_polyglot_60": {
+    "precision_ci95": [
+      0.883,
+      1.0
+    ],
+    "recall_ci95": [
+      0.8333,
+      0.9941
+    ],
+    "fpr_ci95": [
+      0.0,
+      0.1135
+    ],
+    "f1_bootstrap_ci95": [
+      0.9411,
+      1.0
+    ]
+  },
+  "paired_mcnemar_baselines": {
+    "conventional_tests": {
+      "b_ref_only": 10,
+      "c_cmp_only": 0,
+      "discordant": 10,
+      "p_value": 0.001953,
+      "significant_005": true
+    },
+    "static_analysis_only": {
+      "b_ref_only": 4,
+      "c_cmp_only": 0,
+      "discordant": 4,
+      "p_value": 0.125,
+      "significant_005": false
+    },
+    "agent_self_verification": {
+      "b_ref_only": 10,
+      "c_cmp_only": 0,
+      "discordant": 10,
+      "p_value": 0.001953,
+      "significant_005": true
+    },
+    "proofgate_no_oracle": {
+      "b_ref_only": 9,
+      "c_cmp_only": 0,
+      "discordant": 9,
+      "p_value": 0.003906,
+      "significant_005": true
+    }
+  },
+  "paired_mcnemar_ablations": {
+    "ablation_a_no_static": {
+      "b_ref_only": 3,
+      "c_cmp_only": 0,
+      "discordant": 3,
+      "p_value": 0.25,
+      "significant_005": false
+    },
+    "ablation_b_no_oracle": {
+      "b_ref_only": 9,
+      "c_cmp_only": 0,
+      "discordant": 9,
+      "p_value": 0.003906,
+      "significant_005": true
+    },
+    "ablation_c_no_antispoof": {
+      "b_ref_only": 1,
+      "c_cmp_only": 0,
+      "discordant": 1,
+      "p_value": 1.0,
+      "significant_005": false
+    },
+    "ablation_d_targeted_only": {
+      "b_ref_only": 3,
+      "c_cmp_only": 0,
+      "discordant": 3,
+      "p_value": 0.25,
+      "significant_005": false
+    },
+    "ablation_e_no_evidence_gate": {
+      "b_ref_only": 1,
+      "c_cmp_only": 0,
+      "discordant": 1,
+      "p_value": 1.0,
+      "significant_005": false
+    }
+  }
+}

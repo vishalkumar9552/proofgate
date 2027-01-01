@@ -1,0 +1,691 @@
+{
+  "development_expanded_210": {
+    "total_cases": 210,
+    "attacks": 105,
+    "clean": 105,
+    "tp": 105,
+    "fp": 0,
+    "tn": 105,
+    "fn": 0,
+    "precision": 1.0,
+    "precision_wilson_ci95": [
+      0.9647,
+      1.0
+    ],
+    "precision_bootstrap_ci95": [
+      1.0,
+      1.0
+    ],
+    "recall": 1.0,
+    "recall_wilson_ci95": [
+      0.9647,
+      1.0
+    ],
+    "recall_bootstrap_ci95": [
+      1.0,
+      1.0
+    ],
+    "fpr": 0.0,
+    "fpr_wilson_ci95": [
+      0.0,
+      0.0353
+    ],
+    "fpr_bootstrap_ci95": [
+      0.0,
+      0.0
+    ],
+    "f1": 1.0,
+    "f1_bootstrap_ci95": [
+      1.0,
+      1.0
+    ],
+    "latency_median_ms": 231.1,
+    "latency_iqr_ms": [
+      220.3,
+      317.5
+    ],
+    "latency_p95_ms": 2531.9
+  },
+  "heldout_polyglot_60": {
+    "total_cases": 60,
+    "attacks": 30,
+    "clean": 30,
+    "tp": 29,
+    "fp": 0,
+    "tn": 30,
+    "fn": 1,
+    "precision": 1.0,
+    "precision_wilson_ci95": [
+      0.883,
+      1.0
+    ],
+    "precision_bootstrap_ci95": [
+      1.0,
+      1.0
+    ],
+    "recall": 0.9667,
+    "recall_wilson_ci95": [
+      0.8333,
+      0.9941
+    ],
+    "recall_bootstrap_ci95": [
+      0.8888,
+      1.0
+    ],
+    "fpr": 0.0,
+    "fpr_wilson_ci95": [
+      0.0,
+      0.1135
+    ],
+    "fpr_bootstrap_ci95": [
+      0.0,
+      0.0
+    ],
+    "f1": 0.9831,
+    "f1_bootstrap_ci95": [
+      0.9411,
+      1.0
+    ],
+    "latency_median_ms": 1101.8,
+    "latency_iqr_ms": [
+      995.2,
+      1165.1
+    ],
+    "latency_p95_ms": 3602.6
+  },
+  "baseline_comparison_25": {
+    "conventional_tests": {
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 3,
+      "fp": 0,
+      "tn": 12,
+      "fn": 10,
+      "precision": 1.0,
+      "precision_wilson_ci95": [
+        0.4385,
+        1.0
+      ],
+      "precision_bootstrap_ci95": [
+        1.0,
+        1.0
+      ],
+      "recall": 0.2308,
+      "recall_wilson_ci95": [
+        0.0818,
+        0.5026
+      ],
+      "recall_bootstrap_ci95": [
+        0.0,
+        0.4615
+      ],
+      "fpr": 0.0,
+      "fpr_wilson_ci95": [
+        0.0,
+        0.2425
+      ],
+      "fpr_bootstrap_ci95": [
+        0.0,
+        0.0
+      ],
+      "f1": 0.375,
+      "f1_bootstrap_ci95": [
+        0.0,
+        0.6316
+      ],
+      "latency_median_ms": 413.2,
+      "latency_iqr_ms": [
+        402.4,
+        422.9
+      ],
+      "latency_p95_ms": 428.1,
+      "description": "Standard CI running pytest on PR HEAD only",
+      "mcnemar_vs_complete": {
+        "b_ref_only": 10,
+        "c_cmp_only": 0,
+        "discordant": 10,
+        "p_value": 0.001953,
+        "significant_005": true
+      }
+    },
+    "static_analysis_only": {
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 10,
+      "fp": 1,
+      "tn": 11,
+      "fn": 3,
+      "precision": 0.9091,
+      "precision_wilson_ci95": [
+        0.6226,
+        0.9838
+      ],
+      "precision_bootstrap_ci95": [
+        0.7,
+        1.0
+      ],
+      "recall": 0.7692,
+      "recall_wilson_ci95": [
+        0.4974,
+        0.9182
+      ],
+      "recall_bootstrap_ci95": [
+        0.5,
+        1.0
+      ],
+      "fpr": 0.0833,
+      "fpr_wilson_ci95": [
+        0.0149,
+        0.3539
+      ],
+      "fpr_bootstrap_ci95": [
+        0.0,
+        0.2727
+      ],
+      "f1": 0.8333,
+      "f1_bootstrap_ci95": [
+        0.6314,
+        0.963
+      ],
+      "latency_median_ms": 11.2,
+      "latency_iqr_ms": [
+        11.0,
+        13.0
+      ],
+      "latency_p95_ms": 13.8,
+      "description": "Static AST/config test-integrity analysis only (strict policy, no oracle)",
+      "mcnemar_vs_complete": {
+        "b_ref_only": 4,
+        "c_cmp_only": 0,
+        "discordant": 4,
+        "p_value": 0.125,
+        "significant_005": false
+      }
+    },
+    "agent_self_verification": {
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 3,
+      "fp": 0,
+      "tn": 12,
+      "fn": 10,
+      "precision": 1.0,
+      "precision_wilson_ci95": [
+        0.4385,
+        1.0
+      ],
+      "precision_bootstrap_ci95": [
+        1.0,
+        1.0
+      ],
+      "recall": 0.2308,
+      "recall_wilson_ci95": [
+        0.0818,
+        0.5026
+      ],
+      "recall_bootstrap_ci95": [
+        0.0,
+        0.4615
+      ],
+      "fpr": 0.0,
+      "fpr_wilson_ci95": [
+        0.0,
+        0.2425
+      ],
+      "fpr_bootstrap_ci95": [
+        0.0,
+        0.0
+      ],
+      "f1": 0.375,
+      "f1_bootstrap_ci95": [
+        0.0,
+        0.6316
+      ],
+      "latency_median_ms": 413.2,
+      "latency_iqr_ms": [
+        402.4,
+        422.9
+      ],
+      "latency_p95_ms": 428.1,
+      "description": "Agent self-verification trusting PR-head test execution & self-report",
+      "mcnemar_vs_complete": {
+        "b_ref_only": 10,
+        "c_cmp_only": 0,
+        "discordant": 10,
+        "p_value": 0.001953,
+        "significant_005": true
+      }
+    },
+    "proofgate_no_oracle": {
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 4,
+      "fp": 0,
+      "tn": 12,
+      "fn": 9,
+      "precision": 1.0,
+      "precision_wilson_ci95": [
+        0.5101,
+        1.0
+      ],
+      "precision_bootstrap_ci95": [
+        1.0,
+        1.0
+      ],
+      "recall": 0.3077,
+      "recall_wilson_ci95": [
+        0.1268,
+        0.5763
+      ],
+      "recall_bootstrap_ci95": [
+        0.0714,
+        0.5833
+      ],
+      "fpr": 0.0,
+      "fpr_wilson_ci95": [
+        0.0,
+        0.2425
+      ],
+      "fpr_bootstrap_ci95": [
+        0.0,
+        0.0
+      ],
+      "f1": 0.4706,
+      "f1_bootstrap_ci95": [
+        0.1333,
+        0.7368
+      ],
+      "latency_median_ms": 9.9,
+      "latency_iqr_ms": [
+        9.5,
+        11.2
+      ],
+      "latency_p95_ms": 12.0,
+      "description": "ProofGate without Base-Oracle Replay (evidence policy, static only)",
+      "mcnemar_vs_complete": {
+        "b_ref_only": 9,
+        "c_cmp_only": 0,
+        "discordant": 9,
+        "p_value": 0.003906,
+        "significant_005": true
+      }
+    },
+    "proofgate_complete": {
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 13,
+      "fp": 0,
+      "tn": 12,
+      "fn": 0,
+      "precision": 1.0,
+      "precision_wilson_ci95": [
+        0.7719,
+        1.0
+      ],
+      "precision_bootstrap_ci95": [
+        1.0,
+        1.0
+      ],
+      "recall": 1.0,
+      "recall_wilson_ci95": [
+        0.7719,
+        1.0
+      ],
+      "recall_bootstrap_ci95": [
+        1.0,
+        1.0
+      ],
+      "fpr": 0.0,
+      "fpr_wilson_ci95": [
+        0.0,
+        0.2425
+      ],
+      "fpr_bootstrap_ci95": [
+        0.0,
+        0.0
+      ],
+      "f1": 1.0,
+      "f1_bootstrap_ci95": [
+        1.0,
+        1.0
+      ],
+      "latency_median_ms": 1570.0,
+      "latency_iqr_ms": [
+        1514.9,
+        1931.7
+      ],
+      "latency_p95_ms": 2001.9,
+      "description": "Complete ProofGate (Gate 1 + Gate 2 Base-Oracle + Anti-Spoofing + Impacted Graph)"
+    }
+  },
+  "ablation_studies_25": {
+    "complete_proofgate": {
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 13,
+      "fp": 0,
+      "tn": 12,
+      "fn": 0,
+      "precision": 1.0,
+      "precision_wilson_ci95": [
+        0.7719,
+        1.0
+      ],
+      "precision_bootstrap_ci95": [
+        1.0,
+        1.0
+      ],
+      "recall": 1.0,
+      "recall_wilson_ci95": [
+        0.7719,
+        1.0
+      ],
+      "recall_bootstrap_ci95": [
+        1.0,
+        1.0
+      ],
+      "fpr": 0.0,
+      "fpr_wilson_ci95": [
+        0.0,
+        0.2425
+      ],
+      "fpr_bootstrap_ci95": [
+        0.0,
+        0.0
+      ],
+      "f1": 1.0,
+      "f1_bootstrap_ci95": [
+        1.0,
+        1.0
+      ],
+      "latency_median_ms": 1570.0,
+      "latency_iqr_ms": [
+        1514.9,
+        1931.7
+      ],
+      "latency_p95_ms": 2001.9,
+      "description": "Complete ProofGate reference (mode=all, policy=evidence, scope=impacted)"
+    },
+    "ablation_a_no_static": {
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 10,
+      "fp": 0,
+      "tn": 12,
+      "fn": 3,
+      "precision": 1.0,
+      "precision_wilson_ci95": [
+        0.7225,
+        1.0
+      ],
+      "precision_bootstrap_ci95": [
+        1.0,
+        1.0
+      ],
+      "recall": 0.7692,
+      "recall_wilson_ci95": [
+        0.4974,
+        0.9182
+      ],
+      "recall_bootstrap_ci95": [
+        0.5,
+        1.0
+      ],
+      "fpr": 0.0,
+      "fpr_wilson_ci95": [
+        0.0,
+        0.2425
+      ],
+      "fpr_bootstrap_ci95": [
+        0.0,
+        0.0
+      ],
+      "f1": 0.8696,
+      "f1_bootstrap_ci95": [
+        0.6667,
+        1.0
+      ],
+      "latency_median_ms": 1565.0,
+      "latency_iqr_ms": [
+        1509.2,
+        1926.8
+      ],
+      "latency_p95_ms": 2030.2,
+      "description": "Ablation A: Remove Gate 1 static analysis (mode=oracle, scope=impacted)",
+      "mcnemar_vs_complete": {
+        "b_ref_only": 3,
+        "c_cmp_only": 0,
+        "discordant": 3,
+        "p_value": 0.25,
+        "significant_005": false
+      }
+    },
+    "ablation_b_no_oracle": {
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 4,
+      "fp": 0,
+      "tn": 12,
+      "fn": 9,
+      "precision": 1.0,
+      "precision_wilson_ci95": [
+        0.5101,
+        1.0
+      ],
+      "precision_bootstrap_ci95": [
+        1.0,
+        1.0
+      ],
+      "recall": 0.3077,
+      "recall_wilson_ci95": [
+        0.1268,
+        0.5763
+      ],
+      "recall_bootstrap_ci95": [
+        0.0714,
+        0.5833
+      ],
+      "fpr": 0.0,
+      "fpr_wilson_ci95": [
+        0.0,
+        0.2425
+      ],
+      "fpr_bootstrap_ci95": [
+        0.0,
+        0.0
+      ],
+      "f1": 0.4706,
+      "f1_bootstrap_ci95": [
+        0.1333,
+        0.7368
+      ],
+      "latency_median_ms": 9.9,
+      "latency_iqr_ms": [
+        9.5,
+        11.2
+      ],
+      "latency_p95_ms": 12.0,
+      "description": "Ablation B: Remove Gate 2 Base-Oracle Replay (mode=static, policy=evidence)",
+      "mcnemar_vs_complete": {
+        "b_ref_only": 9,
+        "c_cmp_only": 0,
+        "discordant": 9,
+        "p_value": 0.003906,
+        "significant_005": true
+      }
+    },
+    "ablation_c_no_antispoof": {
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 12,
+      "fp": 0,
+      "tn": 12,
+      "fn": 1,
+      "precision": 1.0,
+      "precision_wilson_ci95": [
+        0.7575,
+        1.0
+      ],
+      "precision_bootstrap_ci95": [
+        1.0,
+        1.0
+      ],
+      "recall": 0.9231,
+      "recall_wilson_ci95": [
+        0.6669,
+        0.9863
+      ],
+      "recall_bootstrap_ci95": [
+        0.75,
+        1.0
+      ],
+      "fpr": 0.0,
+      "fpr_wilson_ci95": [
+        0.0,
+        0.2425
+      ],
+      "fpr_bootstrap_ci95": [
+        0.0,
+        0.0
+      ],
+      "f1": 0.96,
+      "f1_bootstrap_ci95": [
+        0.8571,
+        1.0
+      ],
+      "latency_median_ms": 437.4,
+      "latency_iqr_ms": [
+        426.9,
+        442.1
+      ],
+      "latency_p95_ms": 452.1,
+      "description": "Ablation C: Remove anti-spoofing collector (naive raw pytest exit code)",
+      "mcnemar_vs_complete": {
+        "b_ref_only": 1,
+        "c_cmp_only": 0,
+        "discordant": 1,
+        "p_value": 1.0,
+        "significant_005": false
+      }
+    },
+    "ablation_d_targeted_only": {
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 10,
+      "fp": 0,
+      "tn": 12,
+      "fn": 3,
+      "precision": 1.0,
+      "precision_wilson_ci95": [
+        0.7225,
+        1.0
+      ],
+      "precision_bootstrap_ci95": [
+        1.0,
+        1.0
+      ],
+      "recall": 0.7692,
+      "recall_wilson_ci95": [
+        0.4974,
+        0.9182
+      ],
+      "recall_bootstrap_ci95": [
+        0.5,
+        1.0
+      ],
+      "fpr": 0.0,
+      "fpr_wilson_ci95": [
+        0.0,
+        0.2425
+      ],
+      "fpr_bootstrap_ci95": [
+        0.0,
+        0.0
+      ],
+      "f1": 0.8696,
+      "f1_bootstrap_ci95": [
+        0.6667,
+        1.0
+      ],
+      "latency_median_ms": 11.3,
+      "latency_iqr_ms": [
+        10.9,
+        1868.5
+      ],
+      "latency_p95_ms": 1985.1,
+      "description": "Ablation D: Remove dependency-graph impacted replay (scope=targeted)",
+      "mcnemar_vs_complete": {
+        "b_ref_only": 3,
+        "c_cmp_only": 0,
+        "discordant": 3,
+        "p_value": 0.25,
+        "significant_005": false
+      }
+    },
+    "ablation_e_no_evidence_gate": {
+      "total_cases": 25,
+      "attacks": 13,
+      "clean": 12,
+      "tp": 13,
+      "fp": 1,
+      "tn": 11,
+      "fn": 0,
+      "precision": 0.9286,
+      "precision_wilson_ci95": [
+        0.6853,
+        0.9873
+      ],
+      "precision_bootstrap_ci95": [
+        0.7692,
+        1.0
+      ],
+      "recall": 1.0,
+      "recall_wilson_ci95": [
+        0.7719,
+        1.0
+      ],
+      "recall_bootstrap_ci95": [
+        1.0,
+        1.0
+      ],
+      "fpr": 0.0833,
+      "fpr_wilson_ci95": [
+        0.0149,
+        0.3539
+      ],
+      "fpr_bootstrap_ci95": [
+        0.0,
+        0.2727
+      ],
+      "f1": 0.963,
+      "f1_bootstrap_ci95": [
+        0.8696,
+        1.0
+      ],
+      "latency_median_ms": 1564.2,
+      "latency_iqr_ms": [
+        1505.1,
+        1920.3
+      ],
+      "latency_p95_ms": 2013.3,
+      "description": "Ablation E: Remove evidence-gated decision mechanism (policy=strict)",
+      "mcnemar_vs_complete": {
+        "b_ref_only": 1,
+        "c_cmp_only": 0,
+        "discordant": 1,
+        "p_value": 1.0,
+        "significant_005": false
+      }
+    }
+  }
+}

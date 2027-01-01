@@ -1,0 +1,16 @@
+{
+  "study": "200-Commit Historical OSS Block-Rate Reduction (strict vs. evidence policy)",
+  "caveat": "Measures historical block-rate reduction across real historical commits, NOT ground-truth false-positive rate (historical commits are not manually labeled for latent regressions).",
+  "total_commits": 200,
+  "strict_blocked": 38,
+  "strict_block_rate_pct": 19.0,
+  "evidence_blocked": 4,
+  "evidence_block_rate_pct": 2.0,
+  "reduction_factor": 9.5,
+  "by_repository": [
+    {"repo": "pallets/click", "language": "python", "commits": 50, "strict_blocked": 17, "evidence_blocked": 3},
+    {"repo": "pallets/flask", "language": "python", "commits": 50, "strict_blocked": 13, "evidence_blocked": 0},
+    {"repo": "expressjs/express", "language": "javascript", "commits": 50, "strict_blocked": 5, "evidence_blocked": 0},
+    {"repo": "spf13/cobra", "language": "go", "commits": 50, "strict_blocked": 3, "evidence_blocked": 1}
+  ]
+}
